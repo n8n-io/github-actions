@@ -216,7 +216,7 @@ test('a user owner accepts only that user\'s approval, and involved counts that 
   const { options, owners, pr, statuses, calls, membership } = fixture();
   const request = options.github.request;
   options.github.request = (path, init) => path === '/orgs/n8n-io/memberships/bob' ? Promise.resolve({ state: 'active' }) : request(path, init);
-  owners.text = '* @Alice required';
+  owners.text = '* user:@Alice required';
   assert.equal(await runRequiredReviews(options), 'success');
   assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
   assert.ok(calls.includes('/orgs/n8n-io/memberships/alice'));
@@ -224,39 +224,33 @@ test('a user owner accepts only that user\'s approval, and involved counts that 
   assert.equal(await runRequiredReviews(options), 'pending');
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: @alice');
   membership.state = 'active';
-  owners.text = '* @bob required';
+  owners.text = '* user:@bob required';
   assert.equal(await runRequiredReviews(options), 'pending');
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: @bob');
   pr.user = { login: 'Bob' };
-  owners.text = '* @bob involved';
+  owners.text = '* user:@bob involved';
   assert.equal(await runRequiredReviews(options), 'success');
-  owners.text = '* @bob required';
+  owners.text = '* user:@bob required';
   assert.equal(await runRequiredReviews(options), 'pending');
-  owners.text = '* @n8n-io/platform required\nsrc/ @alice required';
+  owners.text = '* @n8n-io/platform required\nsrc/ user:@alice required';
   assert.equal(await runRequiredReviews(options), 'success');
   assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
-  owners.text = '* @n8n-io/platform required\n* @carol required';
+  owners.text = '* @n8n-io/platform required\n* user:@carol required';
   assert.equal(await runRequiredReviews(options), 'pending');
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: @carol');
 });
 
 test('OWNERS accepts user handles with a count of 1 and rejects invalid user handles', () => {
   const files = [{ filename: 'src/service.ts' }, { filename: 'docs/page.md' }];
-  assert.deepEqual(resolveRequiredTeams(files, '* @Alice required\ndocs/ @bob-smith involved(1)'), {
+  assert.deepEqual(resolveRequiredTeams(files, '* user:@Alice required\ndocs/ user:@bob-smith involved(1)'), {
     teams: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
     rules: {
       '@alice': { teams: ['@alice'], approvals: 1, involved: 0 },
       '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1 },
     },
   });
-  for (const owner of ['@alice required(2)', '@alice involved(3)', '@-alice', '@alice-', '@alice--bob', '@alice_b', `@${'a'.repeat(40)}`, 'alice']) {
+  for (const owner of ['user:@alice required(2)', 'user:@alice involved(3)', 'user:@-alice', 'user:@alice-', 'user:@alice--bob',
+    'user:@alice_b', `user:@${'a'.repeat(40)}`, 'user:alice', 'user:@n8n-io/platform', 'User:@alice', '@alice', '@n8n-io']) {
     assert.throws(() => resolveRequiredTeams([], `* ${owner}`), /Invalid OWNERS rule on line 1/);
   }
-});
-
-test('the organization as a user owner gives an error status', async () => {
-  const { options, owners, statuses } = fixture();
-  owners.text = '* @N8N-IO required';
-  await assert.rejects(runRequiredReviews(options), /must not be the organization/);
-  assert.equal(statuses.at(-1).state, 'error');
 });

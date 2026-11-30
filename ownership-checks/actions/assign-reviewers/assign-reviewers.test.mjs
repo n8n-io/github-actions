@@ -275,7 +275,7 @@ test('removing an already absent trigger is safe, but other API failures propaga
   await assert.rejects(runAssignReviewers({ ...options, owners: 'labels' }), /Forbidden/);
 });
 
-for (const rule of ['* @other/team', '* @acme/team required(0)', '* @alice required(2)', '* @-alice', '* acme', '* @Acme required', '**/*.ts @acme/team', '* @acme/team unknown',
+for (const rule of ['* @other/team', '* @acme/team required(0)', '* user:@alice required(2)', '* user:@-alice', '* @alice', '* @Acme required', '* user:@acme/team', '* acme', '**/*.ts @acme/team', '* @acme/team unknown',
   './src/ @acme/team required', './src/service.ts @acme/team required']) {
   test(`invalid OWNERS rule does not request reviews: ${rule}`, async () => {
     const { options, owners, writes } = fixture();
@@ -319,7 +319,7 @@ test('aliases request every team they name', () => {
 
 test('user owners are requested as individual reviewers, except the PR author', async () => {
   const { options, owners, pr, writes } = fixture();
-  owners.content = Buffer.from('src/ @acme/backend required\nsrc/optional/ @Alice\nui/ @Author involved\ntests/ @bob').toString('base64');
+  owners.content = Buffer.from('src/ @acme/backend required\nsrc/optional/ user:@Alice\nui/ user:@Author involved\ntests/ user:@bob').toString('base64');
   assert.deepEqual(await runAssignReviewers(options), { teams: ['backend'], users: ['alice', 'bob'] });
   assert.deepEqual(writes().slice(0, 2).map(({ params }) => params), [
     { owner: 'acme', repo: 'project', pull_number: 42, team_reviewers: ['backend'] },
@@ -331,21 +331,21 @@ test('user owners are requested as individual reviewers, except the PR author', 
 
 test('user owners need no team in the request and no organization check', async () => {
   const { options, owners, writes } = fixture();
-  owners.content = Buffer.from('* @alice required').toString('base64');
+  owners.content = Buffer.from('* user:@alice required').toString('base64');
   assert.deepEqual(await runAssignReviewers(options), { teams: [], users: ['alice'] });
   assert.deepEqual(writes()[0].params, { owner: 'acme', repo: 'project', pull_number: 42, reviewers: ['alice'] });
 });
 
 test('an author who is the only owner gets no review request and no completion marker', async () => {
   const { options, owners, writes } = fixture();
-  owners.content = Buffer.from('* @author involved').toString('base64');
+  owners.content = Buffer.from('* user:@author involved').toString('base64');
   assert.deepEqual(await runAssignReviewers(options), { teams: [], users: [] });
   assert.deepEqual(writes(), []);
 });
 
 test('a rejected user request still requests teams and writes a warning', async () => {
   const { options, owners, pr, writes } = fixture();
-  owners.content = Buffer.from('* @acme/backend\nsrc/ @alice').toString('base64');
+  owners.content = Buffer.from('* @acme/backend\nsrc/ user:@alice').toString('base64');
   const request = options.github.rest.pulls.requestReviewers;
   const rejectUsers = status => async params => {
     if (params.reviewers) throw Object.assign(new Error('Rejected'), { status });
@@ -359,7 +359,7 @@ test('a rejected user request still requests teams and writes a warning', async 
   pr.labels = [];
   options.github.rest.pulls.requestReviewers = rejectUsers(500);
   await assert.rejects(runAssignReviewers({ ...options, warning: () => {} }), /Rejected/);
-  owners.content = Buffer.from('* @alice').toString('base64');
+  owners.content = Buffer.from('* user:@alice').toString('base64');
   options.github.rest.pulls.requestReviewers = rejectUsers(422);
   await assert.rejects(runAssignReviewers({ ...options, warning: () => {} }), /Rejected/);
 });

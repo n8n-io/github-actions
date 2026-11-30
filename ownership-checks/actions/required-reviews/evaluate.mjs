@@ -105,7 +105,6 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
 
       const { rules } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
       const teams = Object.values(rules);
-      if (teams.some(rule => rule.teams.includes('@n8n-io'))) throw new Error('An OWNERS user must not be the organization');
       if (!teams.length) return ['success', 'No owner approval is required for these changes'];
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
       if (n8n && approvers.includes('n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];

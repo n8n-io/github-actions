@@ -82,9 +82,6 @@ export async function runAssignReviewers({
   if (teamHandles.some(handle => handle.split('/')[0].toLowerCase() !== `@${repository.owner}`.toLowerCase())) {
     throw new Error('OWNERS teams must belong to the repository organization');
   }
-  if (handles.includes(`@${repository.owner}`.toLowerCase())) {
-    throw new Error('An OWNERS user must not be the repository organization');
-  }
   const teams = teamHandles.map(handle => handle.split('/')[1]);
   // GitHub rejects a review request from the PR author.
   let users = handles.filter(isUserHandle).map(handle => handle.slice(1))

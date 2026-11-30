@@ -20,7 +20,7 @@ last-match-wins. Both paths of a renamed file count. Handles are normalized
 to lowercase, and each owner is requested once.
 Supported patterns are `*`, a repository-relative directory with a trailing
 `/`, or an exact file path, without a leading `/` or `./`. Each rule has one
-`@org/team` handle or `@user` handle and an optional `required(k)` or
+`@org/team` handle or `user:@login` handle and an optional `required(k)` or
 `involved(k)` option. A handle can be a
 [team alias](../../README.md#team-aliases). The action requests every team that
 the alias names. Counts are 1–5 and default to 1. A

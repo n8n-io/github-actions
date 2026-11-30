@@ -130,7 +130,7 @@ publisher in the ruleset. Re-evaluate the affected PRs.
   (`*`, a repo-relative directory such as `packages/cli/`, or an exact
   repo-relative path), one owner, and optionally `required` or `involved`. The
   owner is an `@n8n-io/<team>` handle, a [team alias](#team-aliases), or a
-  [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
+  `user:@<login>` [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
   `error` status.
 - `DEVHUB_URL` (or `devhub-url`) is only used for the ownership comment. Without
   it, the comment job is skipped.
@@ -140,22 +140,24 @@ against GitHub still does not produce a pass.
 
 ## User owners
 
-An `OWNERS` rule can use a GitHub user handle such as `@alice` in place of a
-team handle:
+An `OWNERS` rule can name a GitHub user in place of a team. Put `user:` before
+the user handle:
 
 ```
-packages/cli/src/sso/  @alice  required
-packages/cli/src/ldap/ @bob    involved
+packages/cli/src/sso/  user:@alice  required
+packages/cli/src/ldap/ user:@bob    involved
 ```
+
+The prefix keeps a team handle without its team, such as `@n8n-io`, an invalid
+rule.
 
 - `required`: An approval from that user is necessary. The PR author cannot
   approve their own PR, so a PR from that user stays pending. Use `involved`
   if the owner can change these files without a second review.
 - `involved`: The user must approve, or must be the PR author.
-- The count must be 1. A rule such as `@alice required(2)` is not valid.
+- The count must be 1. A rule such as `user:@alice required(2)` is not valid.
 - The user must be an active member of the organization. If the user leaves,
   the rule cannot pass until `OWNERS` names a different owner.
-- The organization name, such as `@n8n-io`, is not a valid user owner.
 
 Reviewer assignment requests a review from the user, except when the user is
 the PR author. The user must have read access to the repository. If GitHub

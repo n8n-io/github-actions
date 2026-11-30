@@ -9,7 +9,7 @@ const userPattern = /^@(?=[a-z\d-]{1,39}$)[a-z\d]+(?:-[a-z\d]+)*$/i;
 export const isUserHandle = handle => !handle.includes('/');
 
 /** @typedef {{ filename: string, previous_filename?: string }} ChangedFile */
-// `teams` holds team handles (`@org/team`) and user handles (`@login`).
+// `teams` holds team handles (`@org/team`) and user handles (`@login`, written `user:@login` in OWNERS).
 /** @typedef {{ teams: string[], approvals: number, involved: number }} ReviewRule */
 // Alias handle to `or` groups of team handles; every group must approve.
 /** @typedef {Map<string, string[][]>} TeamAliases */
@@ -60,11 +60,12 @@ const teamAliases = parseTeamAliases(readFileSync(new URL('../TEAM_ALIASES', imp
  * @param {TeamAliases} aliases
  */
 function resolveOwnership(files, content, requiredOnly, aliases) {
-  const entries = lines(content).map(({ fields: [pattern, team, option, ...extra], number }) => {
+  const entries = lines(content).map(({ fields: [pattern, owner = '', option, ...extra], number }) => {
     const review = /^(required|involved)(?:\((\d+)\))?$/.exec(option ?? '');
     const count = Number(review?.[2] ?? 1);
-    const user = userPattern.test(team ?? '');
-    if (!(user || handlePattern.test(team ?? '')) || extra.length || (option && !review) || count < 1 || count > 5) {
+    const user = owner.startsWith('user:');
+    const team = user ? owner.slice('user:'.length) : owner;
+    if (!(user ? userPattern : handlePattern).test(team) || extra.length || (option && !review) || count < 1 || count > 5) {
       throw new Error(`Invalid OWNERS rule on line ${number}`);
     }
     if (user && count > 1) throw new Error(`Invalid OWNERS rule on line ${number}: a user owner takes a count of 1`);
