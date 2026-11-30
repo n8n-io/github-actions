@@ -1,4 +1,4 @@
-import { resolveOwnerTeamHandles } from './owners.mjs';
+import { isUserHandle, resolveOwnerHandles } from './owners.mjs';
 
 /** @typedef {InstanceType<typeof import('@actions/github/lib/utils').GitHub>} GitHub */
 /**
@@ -14,7 +14,11 @@ import { resolveOwnerTeamHandles } from './owners.mjs';
  * @property {(message: string) => void} [info]
  */
 
-/** @param {Options} options */
+/** @typedef {{ teams: string[], users: string[] }} Requested */
+/** @type {Requested} */
+const none = { teams: [], users: [] };
+
+/** @param {Options} options @returns {Promise<Requested>} */
 export async function runAssignReviewers({
   github, repository, pullRequestNumber, owners = 'all', ownersFile = 'OWNERS',
   allOwnersLabel = 'Auto-assign reviewers', requiredOwnersLabel = 'Auto-assign required reviewers',
@@ -36,7 +40,7 @@ export async function runAssignReviewers({
   if (pr.base.repo.full_name.toLowerCase() !== `${repository.owner}/${repository.repo}`.toLowerCase()) {
     throw new Error('GitHub returned a different repository');
   }
-  if (pr.state !== 'open') return [];
+  if (pr.state !== 'open') return none;
 
   // Queued events can carry labels from before a completed assignment.
   const labels = pr.labels.map(label => label.name.toLowerCase());
@@ -55,11 +59,11 @@ export async function runAssignReviewers({
   if (assignedLabel && labels.includes(marker)) {
     info(`PR #${pullRequestNumber} already has assigned reviewers.`);
     await removeTriggers();
-    return [];
+    return none;
   }
   if (owners === 'labels' && triggerLabels.length === 0) {
     info(`PR #${pullRequestNumber} has no assignment label.`);
-    return [];
+    return none;
   }
 
   const requiredOnly = owners === 'required' || (owners === 'labels' && !labels.includes(allLabel));
@@ -72,14 +76,18 @@ export async function runAssignReviewers({
   if (Array.isArray(file) || file.type !== 'file' || file.encoding !== 'base64') {
     throw new Error('GitHub did not return an OWNERS file');
   }
-  const handles = resolveOwnerTeamHandles(files, Buffer.from(file.content, 'base64').toString('utf8'), requiredOnly);
-  if (handles.some(handle => handle.split('/')[0].toLowerCase() !== `@${repository.owner}`.toLowerCase())) {
+  const handles = resolveOwnerHandles(files, Buffer.from(file.content, 'base64').toString('utf8'), requiredOnly);
+  const teamHandles = handles.filter(handle => !isUserHandle(handle));
+  if (teamHandles.some(handle => handle.split('/')[0].toLowerCase() !== `@${repository.owner}`.toLowerCase())) {
     throw new Error('OWNERS teams must belong to the repository organization');
   }
-  const teams = handles.map(handle => handle.split('/')[1]);
-  if (teams.length === 0) {
-    info(`No ${requiredOnly ? 'required ' : ''}owning teams matched PR #${pullRequestNumber}.`);
-    return [];
+  const teams = teamHandles.map(handle => handle.split('/')[1]);
+  // GitHub rejects a review request from the PR author.
+  const users = handles.filter(isUserHandle).map(handle => handle.slice(1))
+    .filter(login => login !== pr.user?.login.toLowerCase());
+  if (teams.length === 0 && users.length === 0) {
+    info(`No ${requiredOnly ? 'required ' : ''}owners matched PR #${pullRequestNumber}.`);
+    return none;
   }
 
   const { data: current } = await github.rest.pulls.get(pull);
@@ -89,11 +97,13 @@ export async function runAssignReviewers({
     (owners === 'labels' && [allLabel, requiredLabel].some(label => currentLabels.includes(label) !== labels.includes(label)))) {
     throw new Error('Pull request changed during assignment; run again');
   }
-  info(`Requesting review from: ${teams.join(', ')}`);
-  await github.rest.pulls.requestReviewers({ ...pull, team_reviewers: teams });
+  info(`Requesting review from: ${[...teams, ...users.map(login => `@${login}`)].join(', ')}`);
+  await github.rest.pulls.requestReviewers({
+    ...pull, ...(teams.length && { team_reviewers: teams }), ...(users.length && { reviewers: users }),
+  });
   if (assignedLabel) await github.rest.issues.addLabels({ ...issue, labels: [assignedLabel] });
   await removeTriggers();
-  return teams;
+  return { teams, users };
 }
 
 /**
@@ -101,10 +111,11 @@ export async function runAssignReviewers({
  * @param {NodeJS.ProcessEnv} [env]
  */
 export default async function assignReviewers({ github, context, core }, env = process.env) {
-  const teams = await runAssignReviewers({
+  const { teams, users } = await runAssignReviewers({
     github, repository: context.repo, pullRequestNumber: Number(env.PR_NUMBER),
     owners: env.OWNERS, ownersFile: env.OWNERS_FILE, allOwnersLabel: env.ALL_OWNERS_LABEL,
     requiredOwnersLabel: env.REQUIRED_OWNERS_LABEL, assignedLabel: env.ASSIGNED_LABEL, info: core.info,
   });
   core.setOutput('teams', teams);
+  core.setOutput('users', users);
 }

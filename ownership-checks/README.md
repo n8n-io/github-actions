@@ -2,7 +2,7 @@
 
 Reusable workflow that enforces `OWNERS` and optionally posts an ownership comment.
 The workflow publishes `Required Reviews` directly. The `required(k)` rule needs
-`k` approvals from team members other than the author. For `involved(k)`, an
+`k` approvals from owners other than the author. For `involved(k)`, an
 author who's an active team member counts as one of the `k` reviewers. Counts are
 1–5 and default to 1. The action reads `OWNERS` from the default branch, keeps reviews
 and memberships live, and evaluates PRs one run at a time per PR. The verdict
@@ -16,7 +16,7 @@ separate job that calls DevHub.
 | [`.github/workflows/ownership-checks.yml`](../.github/workflows/ownership-checks.yml) | Dispatches evaluations and optional comments |
 | [`actions/call-devhub`](./actions/call-devhub) | Gets a GitHub Actions OIDC token and calls a DevHub CI API, with retries |
 | [`actions/required-reviews`](./actions/required-reviews) | Evaluates required reviews and publishes the status using the configured GitHub App |
-| [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams on events selected by the calling repository |
+| [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams and users on events selected by the calling repository |
 
 ## Reviewer assignment
 
@@ -128,14 +128,35 @@ publisher in the ruleset. Re-evaluate the affected PRs.
 
 - An `OWNERS` file at the root of the default branch. Each line is a pattern
   (`*`, a repo-relative directory such as `packages/cli/`, or an exact
-  repo-relative path), one `@n8n-io/<team>` handle or
-  [team alias](#team-aliases), and optionally `required`. A repository without
-  an `OWNERS` file gets an `error` status.
+  repo-relative path), one owner, and optionally `required` or `involved`. The
+  owner is an `@n8n-io/<team>` handle, a [team alias](#team-aliases), or a
+  [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
+  `error` status.
 - `DEVHUB_URL` (or `devhub-url`) is only used for the ownership comment. Without
   it, the comment job is skipped.
 
 A DevHub outage does not affect the verdict. Failure to verify approvals
 against GitHub still does not produce a pass.
+
+## User owners
+
+An `OWNERS` rule can use a GitHub user handle such as `@alice` in place of a
+team handle:
+
+```
+packages/cli/src/sso/  @alice  required
+packages/cli/src/ldap/ @bob    involved
+```
+
+- `required`: An approval from that user is necessary. The PR author cannot
+  approve their own PR, so a PR from that user stays pending. Use `involved`
+  if the owner can change these files without a second review.
+- `involved`: The user must approve, or must be the PR author.
+- The count must be 1. A rule such as `@alice required(2)` is not valid.
+
+Reviewer assignment requests a review from the user, except when the user is
+the PR author. The user must have read access to the repository, or GitHub
+rejects the request. Team aliases cannot name users.
 
 ## Team aliases
 

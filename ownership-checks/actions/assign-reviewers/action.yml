@@ -1,5 +1,5 @@
 name: Assign owner reviewers
-description: Request reviews from all or required OWNERS teams, on events chosen by the caller
+description: Request reviews from all or required OWNERS teams and users, on events chosen by the caller
 
 inputs:
   token:
@@ -9,7 +9,7 @@ inputs:
     description: Pull request number; defaults to the pull request in the event
     default: ${{ github.event.pull_request.number }}
   owners:
-    description: 'Teams to request: all, required, or labels (all wins when both labels are present)'
+    description: 'Owners to request: all, required, or labels (all wins when both labels are present)'
     default: all
   owners-file:
     description: OWNERS file path in the default branch of the calling repository
@@ -28,6 +28,9 @@ outputs:
   teams:
     description: JSON array of team slugs requested by this run
     value: ${{ steps.assign.outputs.teams }}
+  users:
+    description: JSON array of user logins requested by this run
+    value: ${{ steps.assign.outputs.users }}
 
 runs:
   using: composite

@@ -1,4 +1,4 @@
-export { resolveRequiredTeams } from '../../scripts/owners.mjs';
+export { isUserHandle, resolveRequiredTeams } from '../../scripts/owners.mjs';
 
 export function missingApprovals(rule, approvals, authorIsMember) {
   return Math.max(0, rule.approvals - approvals, rule.involved - (authorIsMember ? 1 : 0) - approvals);

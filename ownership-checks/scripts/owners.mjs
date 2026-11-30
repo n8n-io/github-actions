@@ -3,8 +3,13 @@ import { readFileSync } from 'node:fs';
 const testFile = /(?:^|\/)(?:[^/]*\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)|[^/]*\.snap)$|(?:^|\/)(?:test|tests|__tests__|__snapshots__|fixtures|__mocks__)\/|^packages\/quality\/(?:policy|testing|environments|efficiency\/microbenchmarks)\//;
 
 const handlePattern = /^@[\w.-]+\/[\w.-]+$/;
+const userPattern = /^@[a-z\d][a-z\d-]{0,38}$/i;
+
+/** @param {string} handle */
+export const isUserHandle = handle => !handle.includes('/');
 
 /** @typedef {{ filename: string, previous_filename?: string }} ChangedFile */
+// `teams` holds team handles (`@org/team`) and user handles (`@login`).
 /** @typedef {{ teams: string[], approvals: number, involved: number }} ReviewRule */
 // Alias handle to `or` groups of team handles; every group must approve.
 /** @typedef {Map<string, string[][]>} TeamAliases */
@@ -58,9 +63,11 @@ function resolveOwnership(files, content, requiredOnly, aliases) {
   const entries = lines(content).map(({ fields: [pattern, team, option, ...extra], number }) => {
     const review = /^(required|involved)(?:\((\d+)\))?$/.exec(option ?? '');
     const count = Number(review?.[2] ?? 1);
-    if (!handlePattern.test(team ?? '') || extra.length || (option && !review) || count < 1 || count > 5) {
+    const user = userPattern.test(team ?? '');
+    if (!(user || handlePattern.test(team ?? '')) || extra.length || (option && !review) || count < 1 || count > 5) {
       throw new Error(`Invalid OWNERS rule on line ${number}`);
     }
+    if (user && count > 1) throw new Error(`Invalid OWNERS rule on line ${number}: a user owner takes a count of 1`);
     if (pattern.startsWith('/') || pattern.startsWith('./') || (pattern !== '*' && /[*?[]/.test(pattern))) {
       throw new Error(`Unsupported OWNERS pattern on line ${number}`);
     }
@@ -99,6 +106,6 @@ export function resolveRequiredTeams(files, content, aliases = teamAliases) {
 }
 
 /** @param {ChangedFile[]} files @param {string} content @param {boolean} requiredOnly @param {TeamAliases} [aliases] */
-export function resolveOwnerTeamHandles(files, content, requiredOnly, aliases = teamAliases) {
+export function resolveOwnerHandles(files, content, requiredOnly, aliases = teamAliases) {
   return Object.keys(resolveOwnership(files, content, requiredOnly, aliases).teams);
 }

@@ -166,7 +166,7 @@ test('an or alias accepts approvals from members of any of its teams', async () 
   pr.user = { login: 'author' };
   owners.text = '* @n8n-io/AI required';
   assert.equal(await runRequiredReviews(options), 'success');
-  assert.equal(statuses.at(-1).description, 'All required team approvals are present (1 owner)');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
   owners.text = '* @n8n-io/ai involved(2)';
   assert.equal(await runRequiredReviews(options), 'success');
   owners.text = '* @n8n-io/ai required(2)';
@@ -209,5 +209,41 @@ test('team aliases reject invalid, duplicate, cross-organization, and nested def
     ['@acme/web or @acme/ui @acme/all\n@acme/all and @acme/qa', /line 1 targets an alias/],
   ]) {
     assert.throws(() => parseTeamAliases(text), error);
+  }
+});
+
+test('a user owner accepts only that user\'s approval, and involved counts that user as author', async () => {
+  const { options, owners, pr, statuses, calls } = fixture();
+  owners.text = '* @Alice required';
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
+  assert.ok(!calls.some(path => path.includes('/memberships/')));
+  owners.text = '* @bob required';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: @bob');
+  pr.user = { login: 'Bob' };
+  owners.text = '* @bob involved';
+  assert.equal(await runRequiredReviews(options), 'success');
+  owners.text = '* @bob required';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  owners.text = '* @n8n-io/platform required\nsrc/ @alice required';
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
+  owners.text = '* @n8n-io/platform required\n* @carol required';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: @carol');
+});
+
+test('OWNERS accepts user handles with a count of 1 and rejects invalid user handles', () => {
+  const files = [{ filename: 'src/service.ts' }, { filename: 'docs/page.md' }];
+  assert.deepEqual(resolveRequiredTeams(files, '* @Alice required\ndocs/ @bob-smith involved(1)'), {
+    teams: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
+    rules: {
+      '@alice': { teams: ['@alice'], approvals: 1, involved: 0 },
+      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1 },
+    },
+  });
+  for (const owner of ['@alice required(2)', '@alice involved(3)', '@-alice', '@alice_b', `@${'a'.repeat(40)}`, 'alice']) {
+    assert.throws(() => resolveRequiredTeams([], `* ${owner}`), /Invalid OWNERS rule on line 1/);
   }
 });
