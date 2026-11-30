@@ -1,0 +1,13 @@
+{
+  "name": "@n8n/ownership-checks",
+  "private": true,
+  "description": "OWNERS parser and review rules shared by the ownership-checks actions, DevHub, and n8n",
+  "type": "module",
+  "exports": {
+    "./owners": {
+      "types": "./types/owners.d.mts",
+      "default": "./scripts/owners.mjs"
+    }
+  },
+  "files": ["scripts/owners.mjs", "types/owners.d.mts", "TEAM_ALIASES"]
+}

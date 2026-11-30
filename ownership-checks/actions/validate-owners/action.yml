@@ -1,0 +1,24 @@
+name: Validate OWNERS
+description: Check OWNERS syntax, team aliases, duplicate patterns, and patterns that do not exist in the checkout
+
+inputs:
+  owners-file:
+    description: OWNERS file path, relative to working-directory
+    default: OWNERS
+  working-directory:
+    description: Repository checkout that the OWNERS patterns refer to
+    default: ${{ github.workspace }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate OWNERS
+      uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        OWNERS_FILE: ${{ inputs.owners-file }}
+        ROOT: ${{ inputs.working-directory }}
+      with:
+        script: |
+          const { default: validate } = await import(`${process.env.ACTION_PATH}/../../scripts/validate-owners.mjs`);
+          validate({ core });
