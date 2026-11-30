@@ -274,3 +274,26 @@ test('shared helpers name owners, find test files, and count missing approvals',
   assert.ok(isTestFile('src/page.test.tsx') && isTestFile('src/__mocks__/x.ts') && !isTestFile('src/page.tsx'));
   assert.equal(missingApprovals({ teams: [], approvals: 1, involved: 2, files: [] }, 0, true), 1);
 });
+
+test('OWNERS matches the catch-all, directory, and exact-path shapes only', () => {
+  const content = '* @n8n-io/default\npackages/cli/ @n8n-io/cli\npackages/cli/src/config.ts @n8n-io/config';
+  const owner = filename => Object.keys(resolveOwnership([{ filename }], content).teams)[0];
+  assert.equal(owner('packages/cli/nested/deep/worker.ts'), '@n8n-io/cli');
+  assert.equal(owner('packages/cli/src/config.ts'), '@n8n-io/config');
+  assert.equal(owner('packages/cli/src/configXts'), '@n8n-io/cli');
+  for (const filename of ['packages/cli-extra/index.ts', 'nested/packages/cli/index.ts', 'packages/cli']) {
+    assert.equal(owner(filename), '@n8n-io/default', filename);
+  }
+  for (const pattern of ['packages/cli/**', 'packages/*/src/', '*.md', 'docs/file?.md', 'docs/[ab].md', '**']) {
+    assert.throws(() => parseOwners(`* @n8n-io/default\n${pattern} @n8n-io/cli`), /Unsupported OWNERS pattern on line 2/, pattern);
+  }
+});
+
+test('OWNERS keeps the highest required and involved counts of each owner', () => {
+  const content = 'a/ @n8n-io/cli required\nb/ @n8n-io/cli required(3)\nc/ @n8n-io/cli involved(4)\nd/ @n8n-io/qa involved\ne/ @n8n-io/qa involved(2)';
+  const rules = resolveRequiredTeams(['a', 'b', 'c', 'd', 'e'].map(dir => ({ filename: `${dir}/1.ts` })), content).rules;
+  assert.deepEqual(Object.fromEntries(Object.entries(rules).map(([key, { approvals, involved }]) => [key, { approvals, involved }])), {
+    '@n8n-io/cli': { approvals: 3, involved: 4 },
+    '@n8n-io/qa': { approvals: 0, involved: 2 },
+  });
+});
