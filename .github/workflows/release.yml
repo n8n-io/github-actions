@@ -157,11 +157,11 @@ jobs:
               echo '```yaml'
               echo "- uses: ${{ github.repository }}/ownership-checks/actions/assign-reviewers@$SHA # v$VERSION"
               echo '  with:'
-              printf '    token: $%s\n' '{{ github.token }}'
+              printf '    token: $%s\n' '{{ steps.app-token.outputs.token }}'
               echo '    owners: all'
               echo '```'
               echo
-              echo 'Requires Contents: read and Pull requests: write. Choose triggers in the calling workflow.'
+              echo 'Requires a GitHub App token with Contents: read, Pull requests: write, and organization Members: read. GITHUB_TOKEN cannot read organization teams. Choose triggers in the calling workflow.'
               echo
               echo '### Validate OWNERS'
               echo

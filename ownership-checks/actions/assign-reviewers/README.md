@@ -40,7 +40,7 @@ incomplete changed-file list fails assignment.
 
 | Input | Default | Purpose |
 |-------|---------|---------|
-| `token` | required | Token with **Contents: read** and **Pull requests: write** |
+| `token` | required | GitHub App token with **Contents: read**, **Pull requests: write**, and the organization permission **Members: read** |
 | `pull-request-number` | PR from the event | PR to assign; set this for manual or other events |
 | `owners` | `all` | `all`, `required`, or `labels` |
 | `owners-file` | `OWNERS` | Path in the default branch |
@@ -94,7 +94,7 @@ on:
 steps:
   - uses: n8n-io/github-actions/ownership-checks/actions/assign-reviewers@<sha> # ownership-checks/vX.Y.Z
     with:
-      token: ${{ github.token }}
+      token: ${{ steps.app-token.outputs.token }}
       owners: required
 ```
 
@@ -107,8 +107,10 @@ For a different event, configure that event in the caller and pass its PR number
   placeholders, not valid refs.
 - Choose events, branch filters, bot and fork policies, job permissions,
   concurrency, and a timeout in the caller.
-- Use a GitHub App token if review requests must trigger other workflows.
-  Requests made with `GITHUB_TOKEN` do not trigger most downstream workflows.
+- Use a GitHub App token with the organization permission **Members: read**.
+  `GITHUB_TOKEN` cannot read organization teams, so GitHub rejects the team
+  review request with `422 Could not resolve to a node with the global id`.
+  Review requests made with an App token can trigger other workflows.
 - The examples use `pull_request` and skip forks. To support forks, a trusted
   `pull_request_target` caller can use this action without a checkout. Never
   add a step that checks out or runs PR code with a write token.

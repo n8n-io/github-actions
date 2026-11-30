@@ -19,7 +19,19 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: n8n-io/github-actions/ownership-checks/actions/assign-reviewers@<sha> # ownership-checks/vX.Y.Z
+      # GITHUB_TOKEN cannot read organization teams.
+      - name: Generate App Token
+        id: app-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
         with:
-          token: ${{ github.token }}
+          app-id: ${{ secrets.N8N_ASSISTANT_APP_ID }}
+          private-key: ${{ secrets.N8N_ASSISTANT_PRIVATE_KEY }}
+          permission-contents: read
+          permission-members: read
+          permission-pull-requests: write
+
+      - name: Assign reviewer teams
+        uses: n8n-io/github-actions/ownership-checks/actions/assign-reviewers@<sha> # ownership-checks/vX.Y.Z
+        with:
+          token: ${{ steps.app-token.outputs.token }}
           owners: required
