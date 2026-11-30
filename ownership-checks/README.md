@@ -3,7 +3,7 @@
 Reusable workflow that enforces `OWNERS` and optionally posts an ownership comment.
 The workflow publishes `Required Reviews` directly. The `required(k)` rule needs
 `k` approvals from owners other than the author. For `involved(k)`, an
-author who's an active team member counts as one of the `k` reviewers. Counts are
+author who's an active team member, or who is the user owner, counts as one of the `k` reviewers. Counts are
 1–5 and default to 1. The action reads `OWNERS` from the default branch, keeps reviews
 and memberships live, and evaluates PRs one run at a time per PR. The verdict
 uses only GitHub. The optional ownership comment is best effort and runs in a
@@ -153,10 +153,14 @@ packages/cli/src/ldap/ @bob    involved
   if the owner can change these files without a second review.
 - `involved`: The user must approve, or must be the PR author.
 - The count must be 1. A rule such as `@alice required(2)` is not valid.
+- The user must be an active member of the organization. If the user leaves,
+  the rule cannot pass until `OWNERS` names a different owner.
+- The organization name, such as `@n8n-io`, is not a valid user owner.
 
 Reviewer assignment requests a review from the user, except when the user is
-the PR author. The user must have read access to the repository, or GitHub
-rejects the request. Team aliases cannot name users.
+the PR author. The user must have read access to the repository. If GitHub
+rejects the user request, the action writes a warning and still requests the
+teams. If the rule names no teams, the run fails. Team aliases cannot name users.
 
 ## Team aliases
 

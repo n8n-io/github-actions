@@ -12,6 +12,7 @@ import { isUserHandle, resolveOwnerHandles } from './owners.mjs';
  * @property {string} [requiredOwnersLabel]
  * @property {string} [assignedLabel]
  * @property {(message: string) => void} [info]
+ * @property {(message: string) => void} [warning]
  */
 
 /** @typedef {{ teams: string[], users: string[] }} Requested */
@@ -22,7 +23,7 @@ const none = { teams: [], users: [] };
 export async function runAssignReviewers({
   github, repository, pullRequestNumber, owners = 'all', ownersFile = 'OWNERS',
   allOwnersLabel = 'Auto-assign reviewers', requiredOwnersLabel = 'Auto-assign required reviewers',
-  assignedLabel = 'Reviewers auto-assigned', info = console.log,
+  assignedLabel = 'Reviewers auto-assigned', info = console.log, warning = console.warn,
 }) {
   if (!['all', 'required', 'labels'].includes(owners)) throw new Error('owners must be all, required, or labels');
   if (!Number.isSafeInteger(pullRequestNumber) || pullRequestNumber <= 0) throw new Error('Invalid pull request number');
@@ -81,9 +82,12 @@ export async function runAssignReviewers({
   if (teamHandles.some(handle => handle.split('/')[0].toLowerCase() !== `@${repository.owner}`.toLowerCase())) {
     throw new Error('OWNERS teams must belong to the repository organization');
   }
+  if (handles.includes(`@${repository.owner}`.toLowerCase())) {
+    throw new Error('An OWNERS user must not be the repository organization');
+  }
   const teams = teamHandles.map(handle => handle.split('/')[1]);
   // GitHub rejects a review request from the PR author.
-  const users = handles.filter(isUserHandle).map(handle => handle.slice(1))
+  let users = handles.filter(isUserHandle).map(handle => handle.slice(1))
     .filter(login => login !== pr.user?.login.toLowerCase());
   if (teams.length === 0 && users.length === 0) {
     info(`No ${requiredOnly ? 'required ' : ''}owners matched PR #${pullRequestNumber}.`);
@@ -98,9 +102,17 @@ export async function runAssignReviewers({
     throw new Error('Pull request changed during assignment; run again');
   }
   info(`Requesting review from: ${[...teams, ...users.map(login => `@${login}`)].join(', ')}`);
-  await github.rest.pulls.requestReviewers({
-    ...pull, ...(teams.length && { team_reviewers: teams }), ...(users.length && { reviewers: users }),
-  });
+  if (teams.length) await github.rest.pulls.requestReviewers({ ...pull, team_reviewers: teams });
+  // GitHub rejects the whole request if one user cannot review, so users go in a separate request.
+  if (users.length) {
+    try {
+      await github.rest.pulls.requestReviewers({ ...pull, reviewers: users });
+    } catch (error) {
+      if (!teams.length || !(error && typeof error === 'object' && 'status' in error && error.status === 422)) throw error;
+      warning(`GitHub rejected the review request for ${users.map(login => `@${login}`).join(', ')}. Make sure each user can review.`);
+      users = [];
+    }
+  }
   if (assignedLabel) await github.rest.issues.addLabels({ ...issue, labels: [assignedLabel] });
   await removeTriggers();
   return { teams, users };
@@ -115,6 +127,7 @@ export default async function assignReviewers({ github, context, core }, env = p
     github, repository: context.repo, pullRequestNumber: Number(env.PR_NUMBER),
     owners: env.OWNERS, ownersFile: env.OWNERS_FILE, allOwnersLabel: env.ALL_OWNERS_LABEL,
     requiredOwnersLabel: env.REQUIRED_OWNERS_LABEL, assignedLabel: env.ASSIGNED_LABEL, info: core.info,
+    warning: core.warning,
   });
   core.setOutput('teams', teams);
   core.setOutput('users', users);

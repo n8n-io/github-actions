@@ -72,7 +72,7 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
 
     const membershipChecks = new Map();
     const isMember = async (team, login) => {
-      const path = `/orgs/n8n-io/teams/${encodeURIComponent(team)}/memberships/${encodeURIComponent(login.toLowerCase())}`;
+      const path = `/orgs/n8n-io${team ? `/teams/${encodeURIComponent(team)}` : ''}/memberships/${encodeURIComponent(login.toLowerCase())}`;
       if (!membershipChecks.has(path)) membershipChecks.set(path, github.request(path, { allowMissing: true }));
       return (await membershipChecks.get(path))?.state === 'active';
     };
@@ -105,6 +105,7 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
 
       const { rules } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
       const teams = Object.values(rules);
+      if (teams.some(rule => rule.teams.includes('@n8n-io'))) throw new Error('An OWNERS user must not be the organization');
       if (!teams.length) return ['success', 'No owner approval is required for these changes'];
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
       if (n8n && approvers.includes('n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
@@ -115,7 +116,9 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       for (const rule of teams) {
         const isGroupMember = async login => {
           for (const handle of rule.teams) {
-            if (isUserHandle(handle) ? handle.slice(1) === login.toLowerCase() : await isMember(handle.split('/')[1], login)) return true;
+            if (isUserHandle(handle)
+              ? handle.slice(1) === login.toLowerCase() && await isMember('', login)
+              : await isMember(handle.split('/')[1], login)) return true;
           }
           return false;
         };

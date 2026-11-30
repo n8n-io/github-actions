@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 const testFile = /(?:^|\/)(?:[^/]*\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)|[^/]*\.snap)$|(?:^|\/)(?:test|tests|__tests__|__snapshots__|fixtures|__mocks__)\/|^packages\/quality\/(?:policy|testing|environments|efficiency\/microbenchmarks)\//;
 
 const handlePattern = /^@[\w.-]+\/[\w.-]+$/;
-const userPattern = /^@[a-z\d][a-z\d-]{0,38}$/i;
+const userPattern = /^@(?=[a-z\d-]{1,39}$)[a-z\d]+(?:-[a-z\d]+)*$/i;
 
 /** @param {string} handle */
 export const isUserHandle = handle => !handle.includes('/');

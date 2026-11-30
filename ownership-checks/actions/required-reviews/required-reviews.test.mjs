@@ -213,11 +213,17 @@ test('team aliases reject invalid, duplicate, cross-organization, and nested def
 });
 
 test('a user owner accepts only that user\'s approval, and involved counts that user as author', async () => {
-  const { options, owners, pr, statuses, calls } = fixture();
+  const { options, owners, pr, statuses, calls, membership } = fixture();
+  const request = options.github.request;
+  options.github.request = (path, init) => path === '/orgs/n8n-io/memberships/bob' ? Promise.resolve({ state: 'active' }) : request(path, init);
   owners.text = '* @Alice required';
   assert.equal(await runRequiredReviews(options), 'success');
   assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
-  assert.ok(!calls.some(path => path.includes('/memberships/')));
+  assert.ok(calls.includes('/orgs/n8n-io/memberships/alice'));
+  membership.state = 'pending';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: @alice');
+  membership.state = 'active';
   owners.text = '* @bob required';
   assert.equal(await runRequiredReviews(options), 'pending');
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: @bob');
@@ -243,7 +249,14 @@ test('OWNERS accepts user handles with a count of 1 and rejects invalid user han
       '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1 },
     },
   });
-  for (const owner of ['@alice required(2)', '@alice involved(3)', '@-alice', '@alice_b', `@${'a'.repeat(40)}`, 'alice']) {
+  for (const owner of ['@alice required(2)', '@alice involved(3)', '@-alice', '@alice-', '@alice--bob', '@alice_b', `@${'a'.repeat(40)}`, 'alice']) {
     assert.throws(() => resolveRequiredTeams([], `* ${owner}`), /Invalid OWNERS rule on line 1/);
   }
+});
+
+test('the organization as a user owner gives an error status', async () => {
+  const { options, owners, statuses } = fixture();
+  owners.text = '* @N8N-IO required';
+  await assert.rejects(runRequiredReviews(options), /must not be the organization/);
+  assert.equal(statuses.at(-1).state, 'error');
 });
