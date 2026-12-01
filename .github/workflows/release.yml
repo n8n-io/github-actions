@@ -155,6 +155,14 @@ jobs:
               echo '### Assign owner reviewers'
               echo
               echo '```yaml'
+              echo '- id: app-token'
+              echo '  uses: actions/create-github-app-token@<sha> # vX.Y.Z'
+              echo '  with:'
+              printf '    app-id: $%s\n' '{{ secrets.APP_ID }}'
+              printf '    private-key: $%s\n' '{{ secrets.APP_PRIVATE_KEY }}'
+              echo '    permission-contents: read'
+              echo '    permission-members: read'
+              echo '    permission-pull-requests: write'
               echo "- uses: ${{ github.repository }}/ownership-checks/actions/assign-reviewers@$SHA # v$VERSION"
               echo '  with:'
               printf '    token: $%s\n' '{{ steps.app-token.outputs.token }}'

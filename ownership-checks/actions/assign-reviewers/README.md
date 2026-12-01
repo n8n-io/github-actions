@@ -92,6 +92,14 @@ on:
 
 # In the assignment job:
 steps:
+  - id: app-token
+    uses: actions/create-github-app-token@<sha> # vX.Y.Z
+    with:
+      app-id: ${{ secrets.N8N_ASSISTANT_APP_ID }}
+      private-key: ${{ secrets.N8N_ASSISTANT_PRIVATE_KEY }}
+      permission-contents: read
+      permission-members: read
+      permission-pull-requests: write
   - uses: n8n-io/github-actions/ownership-checks/actions/assign-reviewers@<sha> # ownership-checks/vX.Y.Z
     with:
       token: ${{ steps.app-token.outputs.token }}
