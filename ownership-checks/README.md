@@ -16,6 +16,8 @@ separate job that calls DevHub.
 | [`.github/workflows/ownership-checks.yml`](../.github/workflows/ownership-checks.yml) | Dispatches evaluations and optional comments |
 | [`actions/call-devhub`](./actions/call-devhub) | Gets a GitHub Actions OIDC token and calls a DevHub CI API, with retries |
 | [`actions/required-reviews`](./actions/required-reviews) | Evaluates required reviews and publishes the status using the configured GitHub App |
+| [`actions/validate-owners`](./actions/validate-owners) | Checks OWNERS syntax, duplicate patterns, and patterns that do not exist in the checkout |
+| [`scripts/owners.mjs`](./scripts/owners.mjs) | The OWNERS parser and review rules. The actions use it, and other repositories can [install it](#using-the-owners-module-in-another-repository) |
 | [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams and users on events selected by the calling repository |
 
 ## Reviewer assignment
@@ -28,6 +30,55 @@ cover [label-only assignment](./examples/assign-reviewers-labels.yml) and
 
 The action shares its OWNERS parser with required-review checks. It is released
 as part of `ownership-checks`.
+
+## Validating OWNERS
+
+Use the validate-owners action in a `pull_request` workflow that checks out the
+repository. It fails when `OWNERS` has a syntax error, a duplicate pattern, or a
+pattern that does not exist in the checkout. It does not check that teams, team
+aliases, or users exist: a handle that is not in `TEAM_ALIASES` is read as a
+team.
+
+```yaml
+- uses: actions/checkout@<sha>
+  with:
+    persist-credentials: false
+- uses: n8n-io/github-actions/ownership-checks/actions/validate-owners@<sha> # ownership-checks/vX.Y.Z
+```
+
+Set `owners-file` for an `OWNERS` file at a different path, and
+`working-directory` if the checkout is not in the workspace root.
+
+## Using the OWNERS module in another repository
+
+A Node.js service can use the same parser and review rules as the actions.
+Install `ownership-checks` as a git dependency, pinned to a commit like the
+actions:
+
+```json
+"@n8n/ownership-checks": "github:n8n-io/github-actions#<sha>&path:/ownership-checks"
+```
+
+```ts
+import { parseOwners, resolveOwnership } from '@n8n/ownership-checks/owners';
+
+const entries = parseOwners(ownersContent);
+const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly: true });
+```
+
+`owners` maps each owner of an `OWNERS` rule to the changed paths that it owns,
+so each path counts once. Its keys are lowercase handles, and a user owner has
+no `user:` prefix: `user:@Alice` is `@alice`. `teams` maps each team or user after
+[team aliases](#team-aliases) are expanded. `rules` has one review rule for each
+owner group with a `required` or `involved` option on a non-test path. To parse
+with other aliases, pass them to `parseOwners`.
+
+The module has no dependencies. It reads `TEAM_ALIASES` from the package when it
+loads. `rulesVersion` changes with the module and `TEAM_ALIASES`; put it in the
+keys of cached OWNERS results.
+
+To change the module in this repository, run `pnpm build:types` and commit
+`ownership-checks/types/owners.d.mts`.
 
 ## Authentication
 

@@ -28,6 +28,15 @@ jobs:
 
       - run: pnpm test:ownership-checks
 
+      - name: Type declarations match the OWNERS module
+        run: |
+          pnpm build:types
+          [ -z "$(git status --porcelain -- ownership-checks/types)" ] || {
+            git status --short -- ownership-checks/types
+            echo '::error::Run pnpm build:types and commit ownership-checks/types.'
+            exit 1
+          }
+
       - name: Release dropdown covers every package
         run: |
           # Every package, action or reusable workflow, is a top-level directory with a README.

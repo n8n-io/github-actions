@@ -162,6 +162,20 @@ jobs:
               echo '```'
               echo
               echo 'Requires Contents: read and Pull requests: write. Choose triggers in the calling workflow.'
+              echo
+              echo '### Validate OWNERS'
+              echo
+              echo '```yaml'
+              echo "- uses: ${{ github.repository }}/ownership-checks/actions/validate-owners@$SHA # v$VERSION"
+              echo '```'
+              echo
+              echo 'Run after a checkout of the repository. Needs no token.'
+              echo
+              echo '### OWNERS module'
+              echo
+              echo '```json'
+              echo "\"@n8n/ownership-checks\": \"github:${{ github.repository }}#$SHA&path:/ownership-checks\""
+              echo '```'
             fi
             echo
             echo "### Changes"

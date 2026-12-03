@@ -87,7 +87,7 @@ for (const extension of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']) 
     const rules = '* @acme/backend required';
     const tests = ['test', 'spec'].map(suffix => ({ filename: `src/service.${suffix}.${extension}` }));
     assert.deepEqual(resolveOwnerHandles(tests, rules, true), []);
-    assert.deepEqual(resolveRequiredTeams(tests, rules), { teams: {}, rules: {} });
+    assert.deepEqual(resolveRequiredTeams(tests, rules), { teams: {}, owners: {}, rules: {} });
     assert.deepEqual(resolveOwnerHandles(tests, rules, false), ['@acme/backend']);
     assert.deepEqual(resolveOwnerHandles([{ filename: `src/service.${extension}` }], rules, true), ['@acme/backend']);
   });
@@ -99,7 +99,7 @@ test('case variants of one team are requested once and share review counts', asy
   owners.content = Buffer.from(rules).toString('base64');
   assert.deepEqual((await runAssignReviewers(options)).teams, ['backend']);
   assert.deepEqual(resolveRequiredTeams(files, rules).rules, {
-    '@acme/backend': { teams: ['@acme/backend'], approvals: 2, involved: 3 },
+    '@acme/backend': { teams: ['@acme/backend'], approvals: 2, involved: 3, files: ['src/optional/helper.ts', 'src/service.ts', 'ui/page.vue'] },
   });
 });
 

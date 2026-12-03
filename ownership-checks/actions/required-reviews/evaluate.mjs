@@ -1,4 +1,4 @@
-import { collectApprovers, isUserHandle, missingApprovals, resolveRequiredTeams } from './policy.mjs';
+import { collectApprovers, isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from './policy.mjs';
 
 const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const baseHead = pr => ({ baseSha: pr.base.sha, headSha: pr.head.sha });
@@ -128,7 +128,7 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
           if (await isGroupMember(login)) approvals++;
         }
         const needed = missingApprovals(rule, approvals, authorIsMember);
-        const name = rule.teams.map(handle => isUserHandle(handle) ? handle : handle.split('/')[1]).join(' or ');
+        const name = rule.teams.map(ownerName).join(' or ');
         if (needed > 0) missing.push(needed === 1 ? name : `${needed} from ${name}`);
       }
       return missing.length

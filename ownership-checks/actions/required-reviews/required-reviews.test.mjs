@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createGitHubClient, runRequiredReviews } from './evaluate.mjs';
 import { resolveRequiredTeams } from './policy.mjs';
-import { parseTeamAliases } from '../../scripts/owners.mjs';
+import { isTestFile, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, rulesVersion } from '../../scripts/owners.mjs';
 
 const repository = 'n8n-io/n8n';
 const head = 'a'.repeat(40);
@@ -148,7 +150,7 @@ test('required and involved counts apply together; the author only counts toward
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: 3 from platform');
   const rules = '* @n8n-io/platform required(2)\nlegacy/ @n8n-io/platform involved(3)';
   assert.deepEqual(resolveRequiredTeams([{ filename: 'src/service.ts', previous_filename: 'legacy/service.ts' }], rules).rules, {
-    '@n8n-io/platform': { teams: ['@n8n-io/platform'], approvals: 2, involved: 3 },
+    '@n8n-io/platform': { teams: ['@n8n-io/platform'], approvals: 2, involved: 3, files: ['legacy/service.ts', 'src/service.ts'] },
   });
   for (const option of ['required(0)', 'involved(6)', 'required involved']) {
     assert.throws(() => resolveRequiredTeams([], `* @n8n-io/platform ${option}`), /Invalid OWNERS/);
@@ -188,10 +190,15 @@ test('OWNERS resolves or aliases to one rule and and aliases to one rule per tea
       '@acme/qa': ['release/notes.md', 'release/plan.md'],
       '@acme/ops': ['release/plan.md'],
     },
+    owners: {
+      '@acme/web': ['src/page.ts'],
+      '@acme/release': ['release/plan.md'],
+      '@acme/qa': ['release/notes.md'],
+    },
     rules: {
-      '@acme/design @acme/ui': { teams: ['@acme/design', '@acme/ui'], approvals: 2, involved: 0 },
-      '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1 },
-      '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1 },
+      '@acme/design @acme/ui': { teams: ['@acme/design', '@acme/ui'], approvals: 2, involved: 0, files: ['src/page.ts'] },
+      '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1, files: ['release/notes.md', 'release/plan.md'] },
+      '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1, files: ['release/plan.md'] },
     },
   });
 });
@@ -244,13 +251,85 @@ test('OWNERS accepts user handles with a count of 1 and rejects invalid user han
   const files = [{ filename: 'src/service.ts' }, { filename: 'docs/page.md' }];
   assert.deepEqual(resolveRequiredTeams(files, '* user:@Alice required\ndocs/ user:@bob-smith involved(1)'), {
     teams: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
+    owners: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
     rules: {
-      '@alice': { teams: ['@alice'], approvals: 1, involved: 0 },
-      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1 },
+      '@alice': { teams: ['@alice'], approvals: 1, involved: 0, files: ['src/service.ts'] },
+      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1, files: ['docs/page.md'] },
     },
   });
   for (const owner of ['user:@alice required(2)', 'user:@alice involved(3)', 'user:@-alice', 'user:@alice-', 'user:@alice--bob',
     'user:@alice_b', `user:@${'a'.repeat(40)}`, 'user:alice', 'user:@n8n-io/platform', 'User:@alice', '@alice', '@n8n-io']) {
     assert.throws(() => resolveRequiredTeams([], `* ${owner}`), /Invalid OWNERS rule on line 1/);
   }
+});
+
+test('parsed entries keep their line, owner, and alias groups, and resolve like OWNERS content', () => {
+  const aliases = parseTeamAliases('@acme/web or @acme/ui @acme/design');
+  const content = '# comment\n* @acme/web\n\ndocs/ user:@Alice required';
+  const entries = parseOwners(content, aliases);
+  assert.deepEqual(entries, [
+    { pattern: '*', owner: '@acme/web', groups: [['@acme/design', '@acme/ui']], review: undefined, count: 1, line: 2 },
+    { pattern: 'docs/', owner: '@alice', groups: [['@alice']], review: 'required', count: 1, line: 4 },
+  ]);
+  const files = [{ filename: 'docs/a.md' }, { filename: 'src/a.test.ts' }];
+  assert.deepEqual(resolveOwnership(files, entries), resolveOwnership(files, content, { aliases }));
+  assert.deepEqual(resolveOwnership(files, entries).teams, { '@alice': ['docs/a.md'], '@acme/design': ['src/a.test.ts'], '@acme/ui': ['src/a.test.ts'] });
+});
+
+test('shared helpers name owners, find test files, and count missing approvals', () => {
+  assert.equal(ownerName('@n8n-io/platform'), 'platform');
+  assert.equal(ownerName('@alice'), '@alice');
+  assert.ok(isTestFile('src/page.test.tsx') && isTestFile('src/__mocks__/x.ts') && !isTestFile('src/page.tsx'));
+  assert.equal(missingApprovals({ teams: [], approvals: 1, involved: 2, files: [] }, 0, true), 1);
+});
+
+test('OWNERS matches the catch-all, directory, and exact-path shapes only', () => {
+  const content = '* @n8n-io/default\npackages/cli/ @n8n-io/cli\npackages/cli/src/config.ts @n8n-io/config';
+  const owner = filename => Object.keys(resolveOwnership([{ filename }], content).teams)[0];
+  assert.equal(owner('packages/cli/nested/deep/worker.ts'), '@n8n-io/cli');
+  assert.equal(owner('packages/cli/src/config.ts'), '@n8n-io/config');
+  assert.equal(owner('packages/cli/src/configXts'), '@n8n-io/cli');
+  for (const filename of ['packages/cli-extra/index.ts', 'nested/packages/cli/index.ts', 'packages/cli']) {
+    assert.equal(owner(filename), '@n8n-io/default', filename);
+  }
+  for (const pattern of ['packages/cli/**', 'packages/*/src/', '*.md', 'docs/file?.md', 'docs/[ab].md', '**']) {
+    assert.throws(() => parseOwners(`* @n8n-io/default\n${pattern} @n8n-io/cli`), /Unsupported OWNERS pattern on line 2/, pattern);
+  }
+});
+
+test('OWNERS keeps the highest required and involved counts of each owner', () => {
+  const content = 'a/ @n8n-io/cli required\nb/ @n8n-io/cli required(3)\nc/ @n8n-io/cli involved(4)\nd/ @n8n-io/qa involved\ne/ @n8n-io/qa involved(2)';
+  const rules = resolveRequiredTeams(['a', 'b', 'c', 'd', 'e'].map(dir => ({ filename: `${dir}/1.ts` })), content).rules;
+  assert.deepEqual(Object.fromEntries(Object.entries(rules).map(([key, { approvals, involved }]) => [key, { approvals, involved }])), {
+    '@n8n-io/cli': { approvals: 3, involved: 4 },
+    '@n8n-io/qa': { approvals: 0, involved: 2 },
+  });
+});
+
+test('OWNERS rejects patterns with empty, dot, or parent segments, or a backslash', () => {
+  for (const pattern of ['packages//cli/', 'packages/./cli/', '../x.ts', 'a/../b/', 'packages/cli/.', 'a\\b.ts', '//']) {
+    assert.throws(() => parseOwners(`${pattern} @n8n-io/cli`), /Unsupported OWNERS pattern on line 1/, pattern);
+  }
+});
+
+test('results do not share arrays with the team aliases or the parsed entries', () => {
+  const aliases = parseTeamAliases('@acme/web or @acme/ui @acme/design');
+  const [entry] = parseOwners('* @acme/web required', aliases);
+  entry.groups[0].push('@acme/other');
+  assert.deepEqual(parseOwners('* @acme/web required', aliases)[0].groups, [['@acme/design', '@acme/ui']]);
+  const entries = parseOwners('* @acme/web required', aliases);
+  resolveOwnership([{ filename: 'a.ts' }], entries).rules['@acme/design @acme/ui'].teams.push('@acme/other');
+  assert.deepEqual(entries[0].groups, [['@acme/design', '@acme/ui']]);
+});
+
+test('all-owner resolution keeps rules for required non-test paths only, and counts each path once per owner', () => {
+  const aliases = parseTeamAliases('@acme/release and @acme/qa @acme/ops');
+  const content = '* @acme/release required\ndocs/ @acme/docs';
+  const files = ['src/a.ts', 'src/a.test.ts', 'docs/b.md'].map(filename => ({ filename }));
+  const result = resolveOwnership(files, content, { aliases });
+  assert.deepEqual(result.owners, { '@acme/docs': ['docs/b.md'], '@acme/release': ['src/a.test.ts', 'src/a.ts'] });
+  assert.deepEqual(Object.values(result.rules).map(({ teams, files }) => [teams, files]), [[['@acme/qa'], ['src/a.ts']], [['@acme/ops'], ['src/a.ts']]]);
+  assert.throws(() => resolveOwnership(files, parseOwners(content, aliases), { aliases }), /Parse OWNERS with the aliases/);
+  const inputs = ['../../scripts/owners.mjs', '../../TEAM_ALIASES'].map(path => readFileSync(new URL(path, import.meta.url)));
+  assert.equal(rulesVersion, inputs.reduce((hash, input) => hash.update(input), createHash('sha256')).digest('hex').slice(0, 16));
 });
