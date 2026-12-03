@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const testFile = /(?:^|\/)(?:[^/]*\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)|[^/]*\.snap)$|(?:^|\/)(?:test|tests|__tests__|__snapshots__|fixtures|__mocks__)\/|^packages\/quality\/(?:policy|testing|environments|efficiency\/microbenchmarks)\//;
@@ -53,7 +54,12 @@ export function parseTeamAliases(content) {
   return aliases;
 }
 
-const teamAliases = parseTeamAliases(readFileSync(new URL('../TEAM_ALIASES', import.meta.url), 'utf8'));
+const teamAliasesContent = readFileSync(new URL('../TEAM_ALIASES', import.meta.url), 'utf8');
+const teamAliases = parseTeamAliases(teamAliasesContent);
+
+// Changes with this module or TEAM_ALIASES; use it in keys of cached OWNERS results.
+export const rulesVersion = createHash('sha256')
+  .update(readFileSync(new URL(import.meta.url))).update(teamAliasesContent).digest('hex').slice(0, 16);
 
 /** @param {string} path */
 export const isTestFile = path => testFile.test(path);
@@ -82,12 +88,15 @@ export function parseOwners(content, aliases = teamAliases) {
       throw new Error(`Invalid OWNERS rule on line ${number}`);
     }
     if (user && count > 1) throw new Error(`Invalid OWNERS rule on line ${number}: a user owner takes a count of 1`);
-    if (pattern.startsWith('/') || pattern.startsWith('./') || (pattern !== '*' && /[*?[]/.test(pattern))) {
+    // A segment such as `.`, `..` or an empty one never matches a path that GitHub reports.
+    const segments = (pattern.endsWith('/') ? pattern.slice(0, -1) : pattern).split('/');
+    if (pattern !== '*' && (/[*?[\\]/.test(pattern) || segments.some(segment => ['', '.', '..'].includes(segment)))) {
       throw new Error(`Unsupported OWNERS pattern on line ${number}`);
     }
     const handle = team.toLowerCase();
     const kind = /** @type {'required' | 'involved' | undefined} */ (review?.[1]);
-    return { pattern, owner: handle, groups: aliases.get(handle) ?? [[handle]], review: kind, count, line: number };
+    const groups = (aliases.get(handle) ?? [[handle]]).map(group => [...group]);
+    return { pattern, owner: handle, groups, review: kind, count, line: number };
   });
 }
 
@@ -120,14 +129,18 @@ export function validateOwners(entries, pathKind) {
 }
 
 /**
+ * `rules` holds only the required and involved rules of non-test paths, in each mode.
  * @param {ChangedFile[]} files
  * @param {string | OwnersEntry[]} owners OWNERS content or parsed entries.
- * @param {{ requiredOnly?: boolean, aliases?: TeamAliases }} [options]
+ * @param {{ requiredOnly?: boolean, aliases?: TeamAliases }} [options] `aliases` applies only to OWNERS content.
  */
-export function resolveOwnership(files, owners, { requiredOnly = false, aliases = teamAliases } = {}) {
+export function resolveOwnership(files, owners, { requiredOnly = false, aliases } = {}) {
+  if (typeof owners !== 'string' && aliases) throw new Error('Parse OWNERS with the aliases, not resolve it');
   const entries = (typeof owners === 'string' ? parseOwners(owners, aliases) : owners).toReversed();
   /** @type {Record<string, string[]>} */
   const teams = {};
+  /** @type {Record<string, string[]>} */
+  const owned = {};
   /** @type {Record<string, ReviewRule>} */
   const rules = {};
   if (files.some(file => typeof file?.filename !== 'string' || !file.filename ||
@@ -136,28 +149,29 @@ export function resolveOwnership(files, owners, { requiredOnly = false, aliases 
   }
   const paths = new Set(files.flatMap(file => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]));
   for (const path of [...paths].sort()) {
-    if (requiredOnly && testFile.test(path)) continue;
+    const test = testFile.test(path);
+    if (requiredOnly && test) continue;
     const entry = entries.find(({ pattern }) => pattern === '*' || (pattern.endsWith('/') ? path.startsWith(pattern) : path === pattern));
     if (!entry || (requiredOnly && !entry.review)) continue;
+    (owned[entry.owner] ??= []).push(path);
     for (const group of entry.groups) {
       for (const team of group) (teams[team] ??= []).push(path);
-      const rule = rules[group.join(' ')] ??= { teams: group, approvals: 0, involved: 0, files: [] };
+      if (!entry.review || test) continue;
+      const rule = rules[group.join(' ')] ??= { teams: [...group], approvals: 0, involved: 0, files: [] };
       rule.files.push(path);
-      if (entry.review) {
-        const key = entry.review === 'required' ? 'approvals' : 'involved';
-        rule[key] = Math.max(rule[key], entry.count);
-      }
+      const key = entry.review === 'required' ? 'approvals' : 'involved';
+      rule[key] = Math.max(rule[key], entry.count);
     }
   }
-  return { teams, rules };
+  return { teams, owners: owned, rules };
 }
 
 /** @param {ChangedFile[]} files @param {string | OwnersEntry[]} owners @param {TeamAliases} [aliases] */
-export function resolveRequiredTeams(files, owners, aliases = teamAliases) {
+export function resolveRequiredTeams(files, owners, aliases) {
   return resolveOwnership(files, owners, { requiredOnly: true, aliases });
 }
 
 /** @param {ChangedFile[]} files @param {string | OwnersEntry[]} owners @param {boolean} requiredOnly @param {TeamAliases} [aliases] */
-export function resolveOwnerHandles(files, owners, requiredOnly, aliases = teamAliases) {
+export function resolveOwnerHandles(files, owners, requiredOnly, aliases) {
   return Object.keys(resolveOwnership(files, owners, { requiredOnly, aliases }).teams);
 }

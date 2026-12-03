@@ -31,7 +31,8 @@ jobs:
       - name: Type declarations match the OWNERS module
         run: |
           pnpm build:types
-          git diff --exit-code ownership-checks/types || {
+          [ -z "$(git status --porcelain -- ownership-checks/types)" ] || {
+            git status --short -- ownership-checks/types
             echo '::error::Run pnpm build:types and commit ownership-checks/types.'
             exit 1
           }

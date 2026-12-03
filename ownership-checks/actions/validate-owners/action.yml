@@ -1,5 +1,5 @@
 name: Validate OWNERS
-description: Check OWNERS syntax, team aliases, duplicate patterns, and patterns that do not exist in the checkout
+description: Check OWNERS syntax, duplicate patterns, and patterns that do not exist in the checkout
 
 inputs:
   owners-file:
@@ -20,5 +20,7 @@ runs:
         ROOT: ${{ inputs.working-directory }}
       with:
         script: |
-          const { default: validate } = await import(`${process.env.ACTION_PATH}/../../scripts/validate-owners.mjs`);
+          const { join } = require('node:path');
+          const { pathToFileURL } = require('node:url');
+          const { default: validate } = await import(pathToFileURL(join(process.env.ACTION_PATH, '../../scripts/validate-owners.mjs')).href);
           validate({ core });

@@ -34,9 +34,10 @@ as part of `ownership-checks`.
 ## Validating OWNERS
 
 Use the validate-owners action in a `pull_request` workflow that checks out the
-repository. It fails when `OWNERS` has a syntax error, an unknown team alias, a
-duplicate pattern, or a pattern that does not exist in the checkout. It does not
-check that teams or users exist.
+repository. It fails when `OWNERS` has a syntax error, a duplicate pattern, or a
+pattern that does not exist in the checkout. It does not check that teams, team
+aliases, or users exist: a handle that is not in `TEAM_ALIASES` is read as a
+team.
 
 ```yaml
 - uses: actions/checkout@<sha>
@@ -65,11 +66,18 @@ const entries = parseOwners(ownersContent);
 const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly: true });
 ```
 
-`teams` maps each owner handle to the changed paths that it owns. `rules` has
-one review rule for each owner group, after [team aliases](#team-aliases) are
-expanded. The module has no dependencies. It reads `TEAM_ALIASES` from the
-package when it loads. After a change to `scripts/owners.mjs`, run
-`pnpm build:types` and commit `types/owners.d.mts`.
+`owners` maps each owner as written in `OWNERS` to the changed paths that it
+owns, so each path counts once. `teams` maps each team or user after
+[team aliases](#team-aliases) are expanded. `rules` has one review rule for each
+owner group with a `required` or `involved` option on a non-test path. To parse
+with other aliases, pass them to `parseOwners`.
+
+The module has no dependencies. It reads `TEAM_ALIASES` from the package when it
+loads. `rulesVersion` changes with the module and `TEAM_ALIASES`; put it in the
+keys of cached OWNERS results.
+
+To change the module in this repository, run `pnpm build:types` and commit
+`ownership-checks/types/owners.d.mts`.
 
 ## Authentication
 

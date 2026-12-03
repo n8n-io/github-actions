@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -44,4 +44,10 @@ test('the action entry point fails the step for each error', () => {
   const core = { error: message => calls.push(['error', message]), setFailed: message => calls.push(['failed', message]), info: () => {} };
   validate({ core }, { ROOT: checkout('* @n8n-io\n') });
   assert.deepEqual(calls, [['error', 'OWNERS is invalid: Invalid OWNERS rule on line 1'], ['failed', 'OWNERS has 1 error']]);
+});
+
+test('a symlink to a directory is a file, as Git stores it', () => {
+  const root = checkout('packages/link/ @n8n-io/qa\n');
+  symlinkSync(join(root, 'packages/cli'), join(root, 'packages/link'));
+  assert.deepEqual(runValidateOwners({ root }), ['pattern "packages/link/" (line 1) is a file; remove the trailing "/"']);
 });

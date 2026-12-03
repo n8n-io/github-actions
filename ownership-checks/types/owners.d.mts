@@ -16,25 +16,29 @@ export function parseOwners(content: string, aliases?: TeamAliases): OwnersEntry
  */
 export function validateOwners(entries: OwnersEntry[], pathKind: (pattern: string) => "file" | "directory" | null): string[];
 /**
+ * `rules` holds only the required and involved rules of non-test paths, in each mode.
  * @param {ChangedFile[]} files
  * @param {string | OwnersEntry[]} owners OWNERS content or parsed entries.
- * @param {{ requiredOnly?: boolean, aliases?: TeamAliases }} [options]
+ * @param {{ requiredOnly?: boolean, aliases?: TeamAliases }} [options] `aliases` applies only to OWNERS content.
  */
 export function resolveOwnership(files: ChangedFile[], owners: string | OwnersEntry[], { requiredOnly, aliases }?: {
     requiredOnly?: boolean;
     aliases?: TeamAliases;
 }): {
     teams: Record<string, string[]>;
+    owners: Record<string, string[]>;
     rules: Record<string, ReviewRule>;
 };
 /** @param {ChangedFile[]} files @param {string | OwnersEntry[]} owners @param {TeamAliases} [aliases] */
 export function resolveRequiredTeams(files: ChangedFile[], owners: string | OwnersEntry[], aliases?: TeamAliases): {
     teams: Record<string, string[]>;
+    owners: Record<string, string[]>;
     rules: Record<string, ReviewRule>;
 };
 /** @param {ChangedFile[]} files @param {string | OwnersEntry[]} owners @param {boolean} requiredOnly @param {TeamAliases} [aliases] */
 export function resolveOwnerHandles(files: ChangedFile[], owners: string | OwnersEntry[], requiredOnly: boolean, aliases?: TeamAliases): string[];
 export function isUserHandle(handle: string): boolean;
+export const rulesVersion: string;
 export function isTestFile(path: string): boolean;
 export function ownerName(handle: string): string;
 export type ChangedFile = {

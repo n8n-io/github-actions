@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseOwners, validateOwners } from './owners.mjs';
 
@@ -13,8 +13,9 @@ export function runValidateOwners({ root, ownersFile = 'OWNERS' }) {
   } catch (error) {
     return [error instanceof Error ? error.message : String(error)];
   }
+  // Git stores a symlink as a file, also when it points at a directory.
   return validateOwners(entries, pattern => {
-    const stats = statSync(resolve(root, pattern), { throwIfNoEntry: false });
+    const stats = lstatSync(resolve(root, pattern), { throwIfNoEntry: false });
     return !stats ? null : stats.isDirectory() ? 'directory' : 'file';
   });
 }

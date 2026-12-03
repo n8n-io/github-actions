@@ -87,7 +87,7 @@ for (const extension of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']) 
     const rules = '* @acme/backend required';
     const tests = ['test', 'spec'].map(suffix => ({ filename: `src/service.${suffix}.${extension}` }));
     assert.deepEqual(resolveOwnerHandles(tests, rules, true), []);
-    assert.deepEqual(resolveRequiredTeams(tests, rules), { teams: {}, rules: {} });
+    assert.deepEqual(resolveRequiredTeams(tests, rules), { teams: {}, owners: {}, rules: {} });
     assert.deepEqual(resolveOwnerHandles(tests, rules, false), ['@acme/backend']);
     assert.deepEqual(resolveOwnerHandles([{ filename: `src/service.${extension}` }], rules, true), ['@acme/backend']);
   });

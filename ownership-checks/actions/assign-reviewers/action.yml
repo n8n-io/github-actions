@@ -49,5 +49,7 @@ runs:
       with:
         github-token: ${{ inputs.token }}
         script: |
-          const { default: assignReviewers } = await import(`${process.env.ACTION_PATH}/../../scripts/assign-reviewers.mjs`);
+          const { join } = require('node:path');
+          const { pathToFileURL } = require('node:url');
+          const { default: assignReviewers } = await import(pathToFileURL(join(process.env.ACTION_PATH, '../../scripts/assign-reviewers.mjs')).href);
           await assignReviewers({ github, context, core });

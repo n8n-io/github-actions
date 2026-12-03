@@ -4,7 +4,7 @@
   "description": "Shared GitHub Actions for n8n-io repositories",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build:types": "tsc --allowJs --declaration --emitDeclarationOnly --module esnext --target esnext --moduleResolution bundler --types node --outDir ownership-checks/types ownership-checks/scripts/owners.mjs",
+    "build:types": "tsc --strict --allowJs --declaration --emitDeclarationOnly --module esnext --target esnext --moduleResolution bundler --types node --outDir ownership-checks/types ownership-checks/scripts/owners.mjs",
     "test:ownership-checks": "node --test ownership-checks/actions/*/*.test.mjs"
   },
   "devDependencies": {
