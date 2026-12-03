@@ -100,16 +100,22 @@ export async function runAssignReviewers({
   }
   info(`Requesting review from: ${[...teams, ...users.map(login => `@${login}`)].join(', ')}`);
   if (teams.length) await github.rest.pulls.requestReviewers({ ...pull, team_reviewers: teams });
-  // GitHub rejects the whole request if one user cannot review, so users go in a separate request.
-  if (users.length) {
+  // GitHub rejects a whole request if one user cannot review, so each user gets a separate request.
+  /** @type {string[]} */
+  const requested = [];
+  let rejection;
+  for (const login of users) {
     try {
-      await github.rest.pulls.requestReviewers({ ...pull, reviewers: users });
+      await github.rest.pulls.requestReviewers({ ...pull, reviewers: [login] });
+      requested.push(login);
     } catch (error) {
-      if (!teams.length || !(error && typeof error === 'object' && 'status' in error && error.status === 422)) throw error;
-      warning(`GitHub rejected the review request for ${users.map(login => `@${login}`).join(', ')}. Make sure each user can review.`);
-      users = [];
+      if (!(error && typeof error === 'object' && 'status' in error && error.status === 422)) throw error;
+      warning(`GitHub rejected the review request for @${login}. Make sure the user can review.`);
+      rejection = error;
     }
   }
+  if (!teams.length && !requested.length) throw rejection;
+  users = requested;
   if (assignedLabel) await github.rest.issues.addLabels({ ...issue, labels: [assignedLabel] });
   await removeTriggers();
   return { teams, users };

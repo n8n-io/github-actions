@@ -29,9 +29,10 @@ the alias names. Counts are 1–5 and default to 1. A
 The action reads the OWNERS file from the calling repository's default branch
 through the GitHub API. It does not read or run PR code. Teams must belong to
 the repository organization. User owners must have read access to the
-repository. Teams and users are requested separately. If GitHub rejects the
-user request, the action writes a warning, requests the teams, and leaves the
-users out of the `users` output. If no teams match, the run fails. The action does not request a review from the PR author. An
+repository. Teams and each user are requested separately. If GitHub rejects a
+user, the action writes a warning, requests the other owners, and leaves that
+user out of the `users` output. If GitHub rejects every user and no teams
+match, the run fails. The action does not request a review from the PR author. An
 incomplete changed-file list fails assignment.
 
 ## Inputs and outputs
