@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createGitHubClient, runRequiredReviews } from './evaluate.mjs';
 import { resolveRequiredTeams } from './policy.mjs';
@@ -328,5 +330,6 @@ test('all-owner resolution keeps rules for required non-test paths only, and cou
   assert.deepEqual(result.owners, { '@acme/docs': ['docs/b.md'], '@acme/release': ['src/a.test.ts', 'src/a.ts'] });
   assert.deepEqual(Object.values(result.rules).map(({ teams, files }) => [teams, files]), [[['@acme/qa'], ['src/a.ts']], [['@acme/ops'], ['src/a.ts']]]);
   assert.throws(() => resolveOwnership(files, parseOwners(content, aliases), { aliases }), /Parse OWNERS with the aliases/);
-  assert.match(rulesVersion, /^[a-f\d]{16}$/);
+  const inputs = ['../../scripts/owners.mjs', '../../TEAM_ALIASES'].map(path => readFileSync(new URL(path, import.meta.url)));
+  assert.equal(rulesVersion, inputs.reduce((hash, input) => hash.update(input), createHash('sha256')).digest('hex').slice(0, 16));
 });

@@ -66,8 +66,9 @@ const entries = parseOwners(ownersContent);
 const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly: true });
 ```
 
-`owners` maps each owner as written in `OWNERS` to the changed paths that it
-owns, so each path counts once. `teams` maps each team or user after
+`owners` maps each owner of an `OWNERS` rule to the changed paths that it owns,
+so each path counts once. Its keys are lowercase handles, and a user owner has
+no `user:` prefix: `user:@Alice` is `@alice`. `teams` maps each team or user after
 [team aliases](#team-aliases) are expanded. `rules` has one review rule for each
 owner group with a `required` or `involved` option on a non-test path. To parse
 with other aliases, pass them to `parseOwners`.
