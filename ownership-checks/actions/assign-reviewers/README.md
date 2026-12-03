@@ -30,8 +30,9 @@ The action reads the OWNERS file from the calling repository's default branch
 through the GitHub API. It does not read or run PR code. Teams must belong to
 the repository organization. User owners must have read access to the
 repository. Teams and each user are requested separately. If GitHub rejects a
-user, the action writes a warning, requests the other owners, and leaves that
-user out of the `users` output. If GitHub rejects every user and no teams
+user with HTTP 422 (the user cannot review), the action writes a warning,
+requests the other owners, and leaves that user out of the `users` output.
+Other errors fail the run. If GitHub rejects every user and no teams
 match, the run fails. The action does not request a review from the PR author. An
 incomplete changed-file list fails assignment.
 

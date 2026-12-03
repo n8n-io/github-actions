@@ -161,9 +161,10 @@ rule.
 
 Reviewer assignment requests a review from the user, except when the user is
 the PR author. The user must have read access to the repository. Each user gets
-a separate request. If GitHub rejects a user, the action writes a warning and
-still requests the other owners. If GitHub rejects every user and no teams
-match, the run fails. Team aliases cannot name users.
+a separate request. If GitHub rejects a user with HTTP 422 (the user cannot
+review), the action writes a warning and still requests the other owners. Other
+errors fail the run. If GitHub rejects every user and no teams match, the run
+fails. Team aliases cannot name users.
 
 ## Team aliases
 
