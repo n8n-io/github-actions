@@ -130,6 +130,7 @@ export function validateOwners(entries, pathKind) {
 
 /**
  * `rules` holds only the required and involved rules of non-test paths, in each mode.
+ * `otherPaths` holds the paths that no rule in `rules` covers.
  * @param {ChangedFile[]} files
  * @param {string | OwnersEntry[]} owners OWNERS content or parsed entries.
  * @param {{ requiredOnly?: boolean, aliases?: TeamAliases }} [options] `aliases` applies only to OWNERS content.
@@ -143,6 +144,8 @@ export function resolveOwnership(files, owners, { requiredOnly = false, aliases 
   const owned = {};
   /** @type {Record<string, ReviewRule>} */
   const rules = {};
+  /** @type {string[]} */
+  const otherPaths = [];
   if (files.some(file => typeof file?.filename !== 'string' || !file.filename ||
     (file.previous_filename !== undefined && typeof file.previous_filename !== 'string'))) {
     throw new Error('GitHub did not return valid changed paths');
@@ -150,8 +153,9 @@ export function resolveOwnership(files, owners, { requiredOnly = false, aliases 
   const paths = new Set(files.flatMap(file => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]));
   for (const path of [...paths].sort()) {
     const test = testFile.test(path);
-    if (requiredOnly && test) continue;
     const entry = entries.find(({ pattern }) => pattern === '*' || (pattern.endsWith('/') ? path.startsWith(pattern) : path === pattern));
+    if (test || !entry?.review) otherPaths.push(path);
+    if (requiredOnly && test) continue;
     if (!entry || (requiredOnly && !entry.review)) continue;
     (owned[entry.owner] ??= []).push(path);
     for (const group of entry.groups) {
@@ -163,7 +167,7 @@ export function resolveOwnership(files, owners, { requiredOnly = false, aliases 
       rule[key] = Math.max(rule[key], entry.count);
     }
   }
-  return { teams, owners: owned, rules };
+  return { teams, owners: owned, rules, otherPaths };
 }
 
 /** @param {ChangedFile[]} files @param {string | OwnersEntry[]} owners @param {TeamAliases} [aliases] */

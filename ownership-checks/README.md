@@ -70,7 +70,8 @@ const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly:
 so each path counts once. Its keys are lowercase handles, and a user owner has
 no `user:` prefix: `user:@Alice` is `@alice`. `teams` maps each team or user after
 [team aliases](#team-aliases) are expanded. `rules` has one review rule for each
-owner group with a `required` or `involved` option on a non-test path. To parse
+owner group with a `required` or `involved` option on a non-test path.
+`otherPaths` lists the changed paths that no rule in `rules` covers. To parse
 with other aliases, pass them to `parseOwners`.
 
 The module has no dependencies. It reads `TEAM_ALIASES` from the package when it
@@ -114,7 +115,7 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   pull_request_review:
-    types: [submitted, dismissed]
+    types: [submitted, edited, dismissed]
   merge_group:
   workflow_dispatch:
     inputs:
@@ -143,7 +144,8 @@ request. It also covers fork pull requests, which get no `id-token` on
 `pull_request` events.
 
 Reviews on a fork pull request run without an `id-token`. To evaluate them too,
-add a `workflow_run` trigger for a workflow that runs on `pull_request_review`.
+add a `workflow_run` trigger for a workflow that runs on `pull_request_review`
+with the types `submitted`, `edited`, and `dismissed`, or with no type filter.
 The job looks up the open pull request whose head is that run's head:
 
 ```yaml
@@ -216,6 +218,39 @@ a separate request. If GitHub rejects a user with HTTP 422 (the user cannot
 review), the action writes a warning and still requests the other owners. Other
 errors fail the run. If GitHub rejects every user and no teams match, the run
 fails. Team aliases cannot name users.
+
+## Approvals for required files only
+
+A reviewer can approve only the files that have a `required` or `involved`
+owner. To do this, write `!required` in the approval message. The marker is
+not case-sensitive. A letter, digit, `_`, or `-` must not touch it, so
+`!required.` and `(!required)` count, but `LGTM!required` and
+`!required-reviews` do not. GitHub counts
+this approval for the general approval rule of the branch, but the approval
+does not cover the other files in the PR. Other files are files without an
+owner, files with an owner but no `required` or `involved` option, and test
+files.
+
+- A `!required` approval counts toward owner rules as usual.
+- If the PR has other files and all approvals use `!required`,
+  `Required Reviews` stays `pending` with
+  `Waiting for approval from: any reviewer without !required for <n> other files`.
+- One approval without `!required` removes this block. The reviewer must not
+  be the author and must have write or admin access to the repository. GitHub
+  does not count approvals from other users, so they do not remove the block.
+- The latest approval of each reviewer applies. To change it, edit the
+  approval message or submit a new approval. The `edited` review trigger
+  makes the workflow evaluate the PR again after an edit.
+
+PRs without a `!required` approval get the same result as before. When a PR
+has other files and a `!required` approval, the check requires one full
+approval. If the branch requires more than one approval, GitHub can count
+`!required` approvals for the remaining approvals.
+
+The check reads the current approval message. A user with write access can
+edit the message of a review from a different user and remove `!required`.
+GitHub keeps the edit history of the review, so you can find such edits. The
+result is then the same as an approval without `!required`.
 
 ## Team aliases
 

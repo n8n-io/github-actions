@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createGitHubClient, runRequiredReviews } from './evaluate.mjs';
-import { resolveRequiredTeams } from './policy.mjs';
+import { collectApprovers, resolveRequiredTeams } from './policy.mjs';
 import { isTestFile, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, rulesVersion } from '../../scripts/owners.mjs';
 
 const repository = 'n8n-io/n8n';
@@ -12,7 +12,7 @@ const base = 'b'.repeat(40);
 const defaultBranch = 'c'.repeat(40);
 const ownersSha = 'd'.repeat(40);
 
-function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {} } = {}) {
+function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {}, reviews, permissions = {} } = {}) {
   const statuses = [];
   const calls = [];
   const repo = { full_name: repository, default_branch: 'master' };
@@ -43,8 +43,10 @@ function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {} 
         onFiles(pr);
         return Response.json(files);
       }
-      if (path.endsWith('/reviews')) return Response.json([review]);
+      if (path.endsWith('/reviews')) return Response.json(reviews ?? [review]);
       if (path.endsWith('/memberships/alice')) return Response.json(membership);
+      const access = /\/collaborators\/([^/]+)\/permission$/.exec(path);
+      if (access) return access[1] in permissions ? Response.json({ permission: permissions[access[1]] }) : new Response(null, { status: 404 });
       assert.fail(`Unexpected request: ${path}`);
     }),
   };
@@ -120,7 +122,9 @@ test('OWNERS honors the winning rule, both sides of a rename, and test exclusion
     { filename: 'src/service.ts', previous_filename: 'legacy/service.ts' },
     ...['legacy/service.spec.ts', 'src/test/helper.ts', 'src/tests/helper.ts', 'src/fixtures/helper.ts', 'src/__mocks__/helper.ts', 'docs/page.md'].map(filename => ({ filename })),
   ];
-  assert.deepEqual(resolveRequiredTeams(files, rules).teams, {
+  const resolved = resolveRequiredTeams(files, rules);
+  assert.deepEqual(resolved.otherPaths, ['docs/page.md', 'legacy/service.spec.ts', 'src/__mocks__/helper.ts', 'src/fixtures/helper.ts', 'src/test/helper.ts', 'src/tests/helper.ts']);
+  assert.deepEqual(resolved.teams, {
     '@n8n-io/old': ['legacy/service.ts'],
     '@n8n-io/platform': ['src/service.ts'],
   });
@@ -200,6 +204,7 @@ test('OWNERS resolves or aliases to one rule and and aliases to one rule per tea
       '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1, files: ['release/notes.md', 'release/plan.md'] },
       '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1, files: ['release/plan.md'] },
     },
+    otherPaths: [],
   });
 });
 
@@ -256,6 +261,7 @@ test('OWNERS accepts user handles with a count of 1 and rejects invalid user han
       '@alice': { teams: ['@alice'], approvals: 1, involved: 0, files: ['src/service.ts'] },
       '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1, files: ['docs/page.md'] },
     },
+    otherPaths: [],
   });
   for (const owner of ['user:@alice required(2)', 'user:@alice involved(3)', 'user:@-alice', 'user:@alice-', 'user:@alice--bob',
     'user:@alice_b', `user:@${'a'.repeat(40)}`, 'user:alice', 'user:@n8n-io/platform', 'User:@alice', '@alice', '@n8n-io']) {
@@ -332,4 +338,80 @@ test('all-owner resolution keeps rules for required non-test paths only, and cou
   assert.throws(() => resolveOwnership(files, parseOwners(content, aliases), { aliases }), /Parse OWNERS with the aliases/);
   const inputs = ['../../scripts/owners.mjs', '../../TEAM_ALIASES'].map(path => readFileSync(new URL(path, import.meta.url)));
   assert.equal(rulesVersion, inputs.reduce((hash, input) => hash.update(input), createHash('sha256')).digest('hex').slice(0, 16));
+});
+
+test('a !required approval covers only files with a required owner', async () => {
+  const reviews = [{ user: { login: 'alice' }, state: 'APPROVED', body: 'Platform part LGTM !required' }];
+  const files = [{ filename: 'src/service.ts' }, { filename: 'docs/page.md' }];
+  const { options, owners, statuses } = fixture({ files, reviews, permissions: { bob: 'write' } });
+  owners.text = '* @n8n-io/platform required\ndocs/ @n8n-io/docs';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: any reviewer without !required for 1 other file');
+  owners.text = '* @n8n-io/platform required';
+  assert.equal(await runRequiredReviews(options), 'success');
+  owners.text = '* @n8n-io/docs';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: any reviewer without !required for 2 other files');
+  reviews.push({ user: { login: 'bob' }, state: 'APPROVED', body: '' });
+  assert.equal(await runRequiredReviews(options), 'success');
+  owners.text = '* @n8n-io/platform required(2)\ndocs/ @n8n-io/docs';
+  reviews.pop();
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: platform, any reviewer without !required for 1 other file');
+});
+
+test('only a full approval that GitHub counts removes the !required block', async () => {
+  const reviews = [
+    { user: { login: 'alice' }, state: 'APPROVED', body: '!required' },
+    { user: { login: 'outsider' }, state: 'APPROVED', body: 'LGTM' },
+    { user: { login: 'reader' }, state: 'APPROVED', body: 'LGTM' },
+  ];
+  const files = [{ filename: 'src/service.ts' }, { filename: 'docs/page.md' }];
+  const permissions = { reader: 'read', alice: 'write' };
+  const { options, owners, statuses, calls } = fixture({ files, reviews, permissions });
+  owners.text = 'src/ @n8n-io/platform required';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: any reviewer without !required for 1 other file');
+  assert.equal(calls.filter(path => path.endsWith('/alice/permission')).length, 0);
+  reviews.push({ user: { login: 'maintainer' }, state: 'APPROVED', body: '' });
+  permissions.maintainer = 'admin';
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
+});
+
+test('a rename without a required owner counts as one other file', async () => {
+  const reviews = [{ user: { login: 'alice' }, state: 'APPROVED', body: '!required' }];
+  const files = [{ filename: 'src/service.ts' }, { filename: 'notes/page.md', previous_filename: 'docs/page.md' }];
+  const { options, owners, statuses } = fixture({ files, reviews });
+  owners.text = 'src/ @n8n-io/platform required';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: any reviewer without !required for 1 other file');
+});
+
+test('a !required approval does not cover test files of a required owner', async () => {
+  const reviews = [{ user: { login: 'alice' }, state: 'APPROVED', body: '!required' }];
+  const { options, statuses } = fixture({ files: [{ filename: 'src/service.ts' }, { filename: 'src/service.test.ts' }], reviews });
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: any reviewer without !required for 1 other file');
+});
+
+test('the latest approval of each reviewer decides whether it is !required', () => {
+  const at = minute => `2026-01-01T00:0${minute}:00Z`;
+  assert.deepEqual(collectApprovers([
+    { user: { login: 'alice' }, state: 'APPROVED', body: 'All good', submitted_at: at(2) },
+    { user: { login: 'Alice' }, state: 'APPROVED', body: '!required', submitted_at: at(1) },
+    { user: { login: 'bob' }, state: 'APPROVED', body: 'LGTM', submitted_at: at(1) },
+    { user: { login: 'bob' }, state: 'APPROVED', body: 'Only my part.\n!REQUIRED', submitted_at: at(2) },
+    { user: { login: 'carol' }, state: 'APPROVED', body: 'see !required-reviews and x!required', submitted_at: at(1) },
+    { user: { login: 'dave' }, state: 'APPROVED', body: null, submitted_at: at(1) },
+    { user: { login: 'erin' }, state: 'APPROVED', body: 'Owned files only (!required).', submitted_at: at(1) },
+    { user: { login: 'frank' }, state: 'APPROVED', body: 'LGTM !required.', submitted_at: at(1) },
+  ]), [
+    { login: 'alice', requiredOnly: false },
+    { login: 'bob', requiredOnly: true },
+    { login: 'carol', requiredOnly: false },
+    { login: 'dave', requiredOnly: false },
+    { login: 'erin', requiredOnly: true },
+    { login: 'frank', requiredOnly: true },
+  ]);
 });
