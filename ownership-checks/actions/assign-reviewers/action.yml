@@ -3,7 +3,7 @@ description: Request reviews from all or required OWNERS teams and users, on eve
 
 inputs:
   token:
-    description: GitHub token with contents read and pull requests write
+    description: GitHub App token with contents read, pull requests write, and organization members read
     required: true
   pull-request-number:
     description: Pull request number; defaults to the pull request in the event
