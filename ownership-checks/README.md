@@ -2,8 +2,8 @@
 
 Reusable workflow that enforces `OWNERS` and optionally posts an ownership comment.
 The workflow publishes `Required Reviews` directly. The `required(k)` rule needs
-`k` approvals from team members other than the author. For `involved(k)`, an
-author who's an active team member counts as one of the `k` reviewers. Counts are
+`k` approvals from owners other than the author. For `involved(k)`, an
+author who's an active team member, or who is the user owner, counts as one of the `k` reviewers. Counts are
 1–5 and default to 1. The action reads `OWNERS` from the default branch, keeps reviews
 and memberships live, and evaluates PRs one run at a time per PR. The verdict
 uses only GitHub. The optional ownership comment is best effort and runs in a
@@ -16,7 +16,9 @@ separate job that calls DevHub.
 | [`.github/workflows/ownership-checks.yml`](../.github/workflows/ownership-checks.yml) | Dispatches evaluations and optional comments |
 | [`actions/call-devhub`](./actions/call-devhub) | Gets a GitHub Actions OIDC token and calls a DevHub CI API, with retries |
 | [`actions/required-reviews`](./actions/required-reviews) | Evaluates required reviews and publishes the status using the configured GitHub App |
-| [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams on events selected by the calling repository |
+| [`actions/validate-owners`](./actions/validate-owners) | Checks OWNERS syntax, duplicate patterns, and patterns that do not exist in the checkout |
+| [`scripts/owners.mjs`](./scripts/owners.mjs) | The OWNERS parser and review rules. The actions use it, and other repositories can [install it](#using-the-owners-module-in-another-repository) |
+| [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams and users on events selected by the calling repository |
 
 ## Reviewer assignment
 
@@ -28,6 +30,55 @@ cover [label-only assignment](./examples/assign-reviewers-labels.yml) and
 
 The action shares its OWNERS parser with required-review checks. It is released
 as part of `ownership-checks`.
+
+## Validating OWNERS
+
+Use the validate-owners action in a `pull_request` workflow that checks out the
+repository. It fails when `OWNERS` has a syntax error, a duplicate pattern, or a
+pattern that does not exist in the checkout. It does not check that teams, team
+aliases, or users exist: a handle that is not in `TEAM_ALIASES` is read as a
+team.
+
+```yaml
+- uses: actions/checkout@<sha>
+  with:
+    persist-credentials: false
+- uses: n8n-io/github-actions/ownership-checks/actions/validate-owners@<sha> # ownership-checks/vX.Y.Z
+```
+
+Set `owners-file` for an `OWNERS` file at a different path, and
+`working-directory` if the checkout is not in the workspace root.
+
+## Using the OWNERS module in another repository
+
+A Node.js service can use the same parser and review rules as the actions.
+Install `ownership-checks` as a git dependency, pinned to a commit like the
+actions:
+
+```json
+"@n8n/ownership-checks": "github:n8n-io/github-actions#<sha>&path:/ownership-checks"
+```
+
+```ts
+import { parseOwners, resolveOwnership } from '@n8n/ownership-checks/owners';
+
+const entries = parseOwners(ownersContent);
+const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly: true });
+```
+
+`owners` maps each owner of an `OWNERS` rule to the changed paths that it owns,
+so each path counts once. Its keys are lowercase handles, and a user owner has
+no `user:` prefix: `user:@Alice` is `@alice`. `teams` maps each team or user after
+[team aliases](#team-aliases) are expanded. `rules` has one review rule for each
+owner group with a `required` or `involved` option on a non-test path. To parse
+with other aliases, pass them to `parseOwners`.
+
+The module has no dependencies. It reads `TEAM_ALIASES` from the package when it
+loads. `rulesVersion` changes with the module and `TEAM_ALIASES`; put it in the
+keys of cached OWNERS results.
+
+To change the module in this repository, run `pnpm build:types` and commit
+`ownership-checks/types/owners.d.mts`.
 
 ## Authentication
 
@@ -128,14 +179,43 @@ publisher in the ruleset. Re-evaluate the affected PRs.
 
 - An `OWNERS` file at the root of the default branch. Each line is a pattern
   (`*`, a repo-relative directory such as `packages/cli/`, or an exact
-  repo-relative path), one `@n8n-io/<team>` handle or
-  [team alias](#team-aliases), and optionally `required`. A repository without
-  an `OWNERS` file gets an `error` status.
+  repo-relative path), one owner, and optionally `required` or `involved`. The
+  owner is an `@n8n-io/<team>` handle, a [team alias](#team-aliases), or a
+  `user:@<login>` [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
+  `error` status.
 - `DEVHUB_URL` (or `devhub-url`) is only used for the ownership comment. Without
   it, the comment job is skipped.
 
 A DevHub outage does not affect the verdict. Failure to verify approvals
 against GitHub still does not produce a pass.
+
+## User owners
+
+An `OWNERS` rule can name a GitHub user in place of a team. Put `user:` before
+the user handle:
+
+```
+packages/cli/src/sso/  user:@alice  required
+packages/cli/src/ldap/ user:@bob    involved
+```
+
+The prefix keeps a team handle without its team, such as `@n8n-io`, an invalid
+rule.
+
+- `required`: An approval from that user is necessary. The PR author cannot
+  approve their own PR, so a PR from that user stays pending. Use `involved`
+  if the owner can change these files without a second review.
+- `involved`: The user must approve, or must be the PR author.
+- The count must be 1. A rule such as `user:@alice required(2)` is not valid.
+- The user must be an active member of the organization. If the user leaves,
+  the rule cannot pass until `OWNERS` names a different owner.
+
+Reviewer assignment requests a review from the user, except when the user is
+the PR author. The user must have read access to the repository. Each user gets
+a separate request. If GitHub rejects a user with HTTP 422 (the user cannot
+review), the action writes a warning and still requests the other owners. Other
+errors fail the run. If GitHub rejects every user and no teams match, the run
+fails. Team aliases cannot name users.
 
 ## Team aliases
 

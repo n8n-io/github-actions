@@ -1,13 +1,13 @@
 # Assign owner reviewers
 
-Request reviews from the teams that own changed files. The calling workflow
+Request reviews from the teams and users that own changed files. The calling workflow
 chooses when to run. No checkout or package installation is needed.
 
-Set `owners` to select the teams:
+Set `owners` to select the owners:
 
-- `all`: Request every owning team, including teams for test files.
-- `required`: Request teams whose winning `required` or `involved` rule matches
-  a changed non-test file.
+- `all`: Request every owner, including owners of test files.
+- `required`: Request owners whose winning `required` or `involved` rule
+  matches a changed non-test file.
 - `labels`: Read the live PR labels. The all-owners label selects `all`. The
   required-owners label selects `required`. If both are present, `all` wins.
   If neither is present, skip assignment.
@@ -16,18 +16,25 @@ Label names are matched case-insensitively, as on GitHub. Trigger labels and
 the completion marker must have distinct names.
 
 The action uses the same parser as the required-review check. Rules use
-last-match-wins. Both paths of a renamed file count. Team handles are normalized
-to lowercase, and each team is requested once.
+last-match-wins. Both paths of a renamed file count. Handles are normalized
+to lowercase, and each owner is requested once.
 Supported patterns are `*`, a repository-relative directory with a trailing
 `/`, or an exact file path, without a leading `/` or `./`. Each rule has one
-`@org/team` handle and an optional `required(k)` or `involved(k)` option. A
-handle can be a [team alias](../../README.md#team-aliases). The action requests
-every team that the alias names.
-Counts are 1–5 and default to 1.
+`@org/team` handle or `user:@login` handle and an optional `required(k)` or
+`involved(k)` option. A handle can be a
+[team alias](../../README.md#team-aliases). The action requests every team that
+the alias names. Counts are 1–5 and default to 1. A
+[user owner](../../README.md#user-owners) takes a count of 1.
 
 The action reads the OWNERS file from the calling repository's default branch
 through the GitHub API. It does not read or run PR code. Teams must belong to
-the repository organization. An incomplete changed-file list fails assignment.
+the repository organization. User owners must have read access to the
+repository. Teams and each user are requested separately. If GitHub rejects a
+user with HTTP 422 (the user cannot review), the action writes a warning,
+requests the other owners, and leaves that user out of the `users` output.
+Other errors fail the run. If GitHub rejects every user and no teams
+match, the run fails. The action does not request a review from the PR author. An
+incomplete changed-file list fails assignment.
 
 ## Inputs and outputs
 
@@ -41,8 +48,9 @@ the repository organization. An incomplete changed-file list fails assignment.
 | `required-owners-label` | `Auto-assign required reviewers` | Required-owners trigger in label mode |
 | `assigned-label` | `Reviewers auto-assigned` | Completion marker; empty disables the marker |
 
-The `teams` output is a JSON array of team slugs requested by this run. It is
-`[]` when the action skips assignment or no teams match.
+The `teams` output is a JSON array of team slugs requested by this run. The
+`users` output is a JSON array of user logins requested by this run. Each is
+`[]` when the action skips assignment or no owners of that type match.
 
 After a successful request, the action adds the completion marker. In label
 mode, it then removes the trigger labels. On an open PR, a run that sees the
@@ -50,7 +58,7 @@ marker skips assignment and removes any trigger labels. Closed PRs are left
 unchanged. Remove the marker to allow another assignment.
 Set `assigned-label: ''` to allow assignment on every selected event.
 
-If no teams match or a request fails, the action leaves the trigger labels in
+If no owners match or a request fails, the action leaves the trigger labels in
 place. A label-only workflow does not retry on pushes: remove and reapply a
 trigger label to try again. If marker creation fails after the review request,
 a retry can repeat that request. Serialize runs for each PR with `concurrency`.
@@ -104,7 +112,7 @@ For a different event, configure that event in the caller and pass its PR number
 - The examples use `pull_request` and skip forks. To support forks, a trusted
   `pull_request_target` caller can use this action without a checkout. Never
   add a step that checks out or runs PR code with a write token.
-- This action requests team reviews. It does not enforce approvals or set the
+- This action requests team and user reviews. It does not enforce approvals or set the
   `Required Reviews` status.
 
 Release this action with the `ownership-checks` package. After release, replace
