@@ -1,4 +1,4 @@
-import { isUserHandle, resolveOwnerHandles } from './owners.mjs';
+import { fetchTeamAliases, isUserHandle, resolveOwnerHandles } from './owners.mjs';
 
 /** @typedef {InstanceType<typeof import('@actions/github/lib/utils').GitHub>} GitHub */
 /**
@@ -13,6 +13,7 @@ import { isUserHandle, resolveOwnerHandles } from './owners.mjs';
  * @property {string} [assignedLabel]
  * @property {(message: string) => void} [info]
  * @property {(message: string) => void} [warning]
+ * @property {typeof fetchTeamAliases} [fetchAliases]
  */
 
 /** @typedef {{ teams: string[], users: string[] }} Requested */
@@ -24,6 +25,7 @@ export async function runAssignReviewers({
   github, repository, pullRequestNumber, owners = 'all', ownersFile = 'OWNERS',
   allOwnersLabel = 'Auto-assign reviewers', requiredOwnersLabel = 'Auto-assign required reviewers',
   assignedLabel = 'Reviewers auto-assigned', info = console.log, warning = console.warn,
+  fetchAliases = fetchTeamAliases,
 }) {
   if (!['all', 'required', 'labels'].includes(owners)) throw new Error('owners must be all, required, or labels');
   if (!Number.isSafeInteger(pullRequestNumber) || pullRequestNumber <= 0) throw new Error('Invalid pull request number');
@@ -68,16 +70,17 @@ export async function runAssignReviewers({
   }
 
   const requiredOnly = owners === 'required' || (owners === 'labels' && !labels.includes(allLabel));
-  const [files, { data: file }] = await Promise.all([
+  const [files, { data: file }, { aliases }] = await Promise.all([
     github.paginate(github.rest.pulls.listFiles, { ...pull, per_page: 100 }),
     github.rest.repos.getContent({ ...repository, path: ownersFile, ref: pr.base.repo.default_branch }),
+    fetchAliases(),
   ]);
   // GitHub limits the pull request files endpoint to 3,000 files.
   if (files.length !== pr.changed_files) throw new Error('GitHub did not return all changed files');
   if (Array.isArray(file) || file.type !== 'file' || file.encoding !== 'base64') {
     throw new Error('GitHub did not return an OWNERS file');
   }
-  const handles = resolveOwnerHandles(files, Buffer.from(file.content, 'base64').toString('utf8'), requiredOnly);
+  const handles = resolveOwnerHandles(files, Buffer.from(file.content, 'base64').toString('utf8'), requiredOnly, aliases);
   const teamHandles = handles.filter(handle => !isUserHandle(handle));
   if (teamHandles.some(handle => handle.split('/')[0].toLowerCase() !== `@${repository.owner}`.toLowerCase())) {
     throw new Error('OWNERS teams must belong to the repository organization');

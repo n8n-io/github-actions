@@ -1,4 +1,4 @@
-import { collectApprovers, isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from './policy.mjs';
+import { collectApprovers, fetchTeamAliases, isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from './policy.mjs';
 
 const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const baseHead = pr => ({ baseSha: pr.base.sha, headSha: pr.head.sha });
@@ -32,7 +32,7 @@ export function createGitHubClient(token, fetcher = fetch) {
   return { request, pages };
 }
 
-export async function runRequiredReviews({ github, repository, eventName, sha, pullRequestNumber, eventHeadSha, runUrl }) {
+export async function runRequiredReviews({ github, repository, eventName, sha, pullRequestNumber, eventHeadSha, runUrl, fetchAliases = fetchTeamAliases }) {
   repository = repository.toLowerCase();
   if (!/^n8n-io\/(?!\.{1,2}$)[a-z0-9._-]+$/.test(repository)) throw new Error('Expected an n8n-io repository');
   const root = `/repos/${repository}`;
@@ -95,15 +95,16 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       const ref = await github.request(`${root}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
       const defaultBranchSha = ref.object.sha;
       if (!shaPattern.test(defaultBranchSha)) throw new Error('Invalid default-branch SHA');
-      const [owners, files] = await Promise.all([
+      const [owners, files, { aliases }] = await Promise.all([
         github.request(`${root}/contents/OWNERS?ref=${defaultBranchSha}`),
         github.pages(`${prPath}/files`, 3_000),
+        fetchAliases(),
       ]);
       if (owners.type !== 'file' || owners.encoding !== 'base64' || !shaPattern.test(owners.sha) || typeof owners.content !== 'string') {
         throw new Error('GitHub did not return an OWNERS file');
       }
 
-      const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
+      const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'), aliases);
       const teams = Object.values(rules);
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
       if (n8n && approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];

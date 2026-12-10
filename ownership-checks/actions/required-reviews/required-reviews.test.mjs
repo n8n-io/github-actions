@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createGitHubClient, runRequiredReviews } from './evaluate.mjs';
 import { collectApprovers, resolveRequiredTeams } from './policy.mjs';
-import { isTestFile, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, rulesVersion } from '../../scripts/owners.mjs';
+import { fetchTeamAliases, isTestFile, loadTeamAliases, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, teamAliasesUrl } from '../../scripts/owners.mjs';
+
+const teamAliasesFile = readFileSync(new URL('../../TEAM_ALIASES', import.meta.url), 'utf8');
 
 const repository = 'n8n-io/n8n';
 const head = 'a'.repeat(40);
@@ -26,6 +28,7 @@ function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {},
     eventHeadSha: head,
     eventName: 'pull_request_review',
     runUrl: `https://github.com/${repository}/actions/runs/1`,
+    fetchAliases: async () => loadTeamAliases(teamAliasesFile),
     github: createGitHubClient('test-token', async (url, init) => {
       const path = new URL(url).pathname;
       calls.push(path);
@@ -336,8 +339,29 @@ test('all-owner resolution keeps rules for required non-test paths only, and cou
   assert.deepEqual(result.owners, { '@acme/docs': ['docs/b.md'], '@acme/release': ['src/a.test.ts', 'src/a.ts'] });
   assert.deepEqual(Object.values(result.rules).map(({ teams, files }) => [teams, files]), [[['@acme/qa'], ['src/a.ts']], [['@acme/ops'], ['src/a.ts']]]);
   assert.throws(() => resolveOwnership(files, parseOwners(content, aliases), { aliases }), /Parse OWNERS with the aliases/);
-  const inputs = ['../../scripts/owners.mjs', '../../TEAM_ALIASES'].map(path => readFileSync(new URL(path, import.meta.url)));
-  assert.equal(rulesVersion, inputs.reduce((hash, input) => hash.update(input), createHash('sha256')).digest('hex').slice(0, 16));
+});
+
+test('the team aliases come from main, and their rules version changes with the module and the aliases', async () => {
+  const requests = [];
+  const loaded = await fetchTeamAliases(async (url, init) => {
+    requests.push([url, init.redirect]);
+    return new Response(teamAliasesFile);
+  });
+  assert.deepEqual(requests, [[teamAliasesUrl, 'error']]);
+  assert.equal(teamAliasesUrl, 'https://raw.githubusercontent.com/n8n-io/github-actions/main/ownership-checks/TEAM_ALIASES');
+  assert.deepEqual(loaded.aliases.get('@n8n-io/developer-platform'), [['@n8n-io/qa-dx']]);
+  const module = readFileSync(new URL('../../scripts/owners.mjs', import.meta.url));
+  assert.equal(loaded.rulesVersion, createHash('sha256').update(module).update(teamAliasesFile).digest('hex').slice(0, 16));
+  assert.notEqual(loadTeamAliases('').rulesVersion, loaded.rulesVersion);
+  await assert.rejects(fetchTeamAliases(async () => new Response('', { status: 404 })), /TEAM_ALIASES: HTTP 404/);
+  await assert.rejects(fetchTeamAliases(async () => new Response('@n8n-io/web any @n8n-io/ui')), /Invalid team alias/);
+});
+
+test('a failed read of the team aliases writes an error status', async () => {
+  const { options, statuses } = fixture();
+  options.fetchAliases = async () => { throw new Error('Could not read TEAM_ALIASES: HTTP 503'); };
+  await assert.rejects(runRequiredReviews(options), /HTTP 503/);
+  assert.deepEqual(statuses.map(status => status.state), ['pending', 'error']);
 });
 
 test('a !required approval covers only files with a required owner', async () => {
