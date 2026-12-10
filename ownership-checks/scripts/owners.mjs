@@ -54,12 +54,27 @@ export function parseTeamAliases(content) {
   return aliases;
 }
 
-const teamAliasesContent = readFileSync(new URL('../TEAM_ALIASES', import.meta.url), 'utf8');
-const teamAliases = parseTeamAliases(teamAliasesContent);
+const moduleSource = readFileSync(new URL(import.meta.url));
 
-// Changes with this module or TEAM_ALIASES; use it in keys of cached OWNERS results.
-export const rulesVersion = createHash('sha256')
-  .update(readFileSync(new URL(import.meta.url))).update(teamAliasesContent).digest('hex').slice(0, 16);
+// Read at run time, so an alias change applies when it merges, with no release.
+export const teamAliasesUrl = 'https://raw.githubusercontent.com/n8n-io/github-actions/main/ownership-checks/TEAM_ALIASES';
+
+/**
+ * `rulesVersion` changes with this module or the aliases; use it in keys of cached OWNERS results.
+ * @param {string} content
+ * @returns {{ aliases: TeamAliases, rulesVersion: string }}
+ */
+export function loadTeamAliases(content) {
+  const rulesVersion = createHash('sha256').update(moduleSource).update(content).digest('hex').slice(0, 16);
+  return { aliases: parseTeamAliases(content), rulesVersion };
+}
+
+/** @param {typeof fetch} [fetcher] */
+export async function fetchTeamAliases(fetcher = fetch) {
+  const response = await fetcher(teamAliasesUrl, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`Could not read TEAM_ALIASES: HTTP ${response.status}`);
+  return loadTeamAliases(await response.text());
+}
 
 /** @param {string} path */
 export const isTestFile = path => testFile.test(path);
@@ -77,8 +92,8 @@ export function missingApprovals(rule, approvals, authorIsMember) {
   return Math.max(0, rule.approvals - approvals, rule.involved - (authorIsMember ? 1 : 0) - approvals);
 }
 
-/** @param {string} content @param {TeamAliases} [aliases] @returns {OwnersEntry[]} */
-export function parseOwners(content, aliases = teamAliases) {
+/** @param {string} content @param {TeamAliases} [aliases] From `fetchTeamAliases`. Without them, an alias is read as a team. @returns {OwnersEntry[]} */
+export function parseOwners(content, aliases = new Map()) {
   return lines(content).map(({ fields: [pattern, owner = '', option, ...extra], number }) => {
     const review = /^(required|involved)(?:\((\d+)\))?$/.exec(option ?? '');
     const count = Number(review?.[2] ?? 1);

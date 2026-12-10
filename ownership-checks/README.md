@@ -60,9 +60,10 @@ actions:
 ```
 
 ```ts
-import { parseOwners, resolveOwnership } from '@n8n/ownership-checks/owners';
+import { fetchTeamAliases, parseOwners, resolveOwnership } from '@n8n/ownership-checks/owners';
 
-const entries = parseOwners(ownersContent);
+const { aliases, rulesVersion } = await fetchTeamAliases();
+const entries = parseOwners(ownersContent, aliases);
 const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly: true });
 ```
 
@@ -71,11 +72,11 @@ so each path counts once. Its keys are lowercase handles, and a user owner has
 no `user:` prefix: `user:@Alice` is `@alice`. `teams` maps each team or user after
 [team aliases](#team-aliases) are expanded. `rules` has one review rule for each
 owner group with a `required` or `involved` option on a non-test path.
-`otherPaths` lists the changed paths that no rule in `rules` covers. To parse
-with other aliases, pass them to `parseOwners`.
+`otherPaths` lists the changed paths that no rule in `rules` covers.
 
-The module has no dependencies. It reads `TEAM_ALIASES` from the package when it
-loads. `rulesVersion` changes with the module and `TEAM_ALIASES`; put it in the
+The module has no dependencies. `fetchTeamAliases` reads `TEAM_ALIASES` from the
+`main` branch of this repository. Without aliases, `parseOwners` reads an alias
+as a team. `rulesVersion` changes with the module and the aliases; put it in the
 keys of cached OWNERS results.
 
 To change the module in this repository, run `pnpm build:types` and commit
@@ -290,8 +291,13 @@ packages/infra/  @n8n-io/infra  required(2)
 
 Reviewer assignment requests every listed team for both modes. An alias has
 priority over a GitHub team with the same handle. Targets must be teams in the
-same organization as the alias, not other aliases. The file ships with the
-action, so a change takes effect in a repository when it updates its pin.
+same organization as the alias, not other aliases.
+
+The actions and DevHub read `TEAM_ALIASES` from the `main` branch each time they
+run, so a change applies when it merges, with no release and no pin update.
+GitHub can serve the old file for up to 5 minutes. When the file cannot be read
+or is not valid, the required reviews status is `error` and reviewer assignment
+fails. CI parses the file before a merge.
 
 ## Inputs
 
