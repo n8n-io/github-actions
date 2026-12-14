@@ -142,7 +142,6 @@ jobs:
       inputs.ownership-comment && (inputs.devhub-url != '' || vars.DEVHUB_URL != '') &&
       contains(fromJSON('["pull_request", "pull_request_target"]'), github.event_name) &&
       contains(fromJSON('["opened", "synchronize", "reopened"]'), github.event.action) &&
-      github.event.pull_request.user.type != 'Bot' &&
       (github.event_name == 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 2
