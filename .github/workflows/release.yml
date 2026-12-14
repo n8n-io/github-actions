@@ -17,6 +17,7 @@ on:
         type: choice
         options:
           - approve-and-set-automerge
+          - ci-filter
           - cla-check
           - ownership-checks
           - scan-community-package

@@ -4,6 +4,7 @@
   "description": "Shared GitHub Actions for n8n-io repositories",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test:ci-filter": "node --test ci-filter/__tests__/ci-filter.test.mjs",
     "test:ownership-checks": "node --test ownership-checks/actions/*/*.test.mjs"
   },
   "devDependencies": {

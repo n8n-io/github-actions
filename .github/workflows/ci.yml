@@ -26,6 +26,8 @@ jobs:
 
       - run: pnpm typecheck
 
+      - run: pnpm test:ci-filter
+
       - run: pnpm test:ownership-checks
 
       - name: Release dropdown covers every package

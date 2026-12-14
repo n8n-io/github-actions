@@ -8,6 +8,7 @@ Shared GitHub Actions and reusable workflows used across `n8n-io` repositories.
 | [`approve-and-set-automerge`](./approve-and-set-automerge) | Approve a PR as a GitHub App and optionally enable squash automerge |
 | [`scan-community-package`](./scan-community-package) | Reusable workflow: scan a published npm package or the calling repository for insecure code, misconfiguration and secrets |
 | [`ownership-checks`](./ownership-checks) | Required-review checks, ownership comments, and configurable owner reviewer assignment |
+| [`ci-filter`](./ci-filter) | Filter CI jobs by changed files / declarative policy YAML and validate required job results |
 
 ## Consuming an action or workflow
 
