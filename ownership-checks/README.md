@@ -2,8 +2,8 @@
 
 Reusable workflow that enforces `OWNERS` and optionally posts an ownership comment.
 The workflow publishes `Required Reviews` directly. The `required(k)` rule needs
-`k` approvals from team members other than the author. For `involved(k)`, an
-author who's an active team member counts as one of the `k` reviewers. Counts are
+`k` approvals from owners other than the author. For `involved(k)`, an
+author who's an active team member, or who is the user owner, counts as one of the `k` reviewers. Counts are
 1–5 and default to 1. The action reads `OWNERS` from the default branch, keeps reviews
 and memberships live, and evaluates PRs one run at a time per PR. The verdict
 uses only GitHub. The optional ownership comment is best effort and runs in a
@@ -16,7 +16,9 @@ separate job that calls DevHub.
 | [`.github/workflows/ownership-checks.yml`](../.github/workflows/ownership-checks.yml) | Dispatches evaluations and optional comments |
 | [`actions/call-devhub`](./actions/call-devhub) | Gets a GitHub Actions OIDC token and calls a DevHub CI API, with retries |
 | [`actions/required-reviews`](./actions/required-reviews) | Evaluates required reviews and publishes the status using the configured GitHub App |
-| [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams on events selected by the calling repository |
+| [`actions/validate-owners`](./actions/validate-owners) | Checks OWNERS syntax, duplicate patterns, and patterns that do not exist in the checkout |
+| [`scripts/owners.mjs`](./scripts/owners.mjs) | The OWNERS parser and review rules. The actions use it, and other repositories can [install it](#using-the-owners-module-in-another-repository) |
+| [`actions/assign-reviewers`](./actions/assign-reviewers) | Requests all, required, or label-selected owner teams and users on events selected by the calling repository |
 
 ## Reviewer assignment
 
@@ -28,6 +30,56 @@ cover [label-only assignment](./examples/assign-reviewers-labels.yml) and
 
 The action shares its OWNERS parser with required-review checks. It is released
 as part of `ownership-checks`.
+
+## Validating OWNERS
+
+Use the validate-owners action in a `pull_request` workflow that checks out the
+repository. It fails when `OWNERS` has a syntax error, a duplicate pattern, or a
+pattern that does not exist in the checkout. It does not check that teams, team
+aliases, or users exist: a handle that is not in `TEAM_ALIASES` is read as a
+team.
+
+```yaml
+- uses: actions/checkout@<sha>
+  with:
+    persist-credentials: false
+- uses: n8n-io/github-actions/ownership-checks/actions/validate-owners@<sha> # ownership-checks/vX.Y.Z
+```
+
+Set `owners-file` for an `OWNERS` file at a different path, and
+`working-directory` if the checkout is not in the workspace root.
+
+## Using the OWNERS module in another repository
+
+A Node.js service can use the same parser and review rules as the actions.
+Install `ownership-checks` as a git dependency, pinned to a commit like the
+actions:
+
+```json
+"@n8n/ownership-checks": "github:n8n-io/github-actions#<sha>&path:/ownership-checks"
+```
+
+```ts
+import { parseOwners, resolveOwnership } from '@n8n/ownership-checks/owners';
+
+const entries = parseOwners(ownersContent);
+const { teams, rules } = resolveOwnership(changedFiles, entries, { requiredOnly: true });
+```
+
+`owners` maps each owner of an `OWNERS` rule to the changed paths that it owns,
+so each path counts once. Its keys are lowercase handles, and a user owner has
+no `user:` prefix: `user:@Alice` is `@alice`. `teams` maps each team or user after
+[team aliases](#team-aliases) are expanded. `rules` has one review rule for each
+owner group with a `required` or `involved` option on a non-test path.
+`otherPaths` lists the changed paths that no rule in `rules` covers. To parse
+with other aliases, pass them to `parseOwners`.
+
+The module has no dependencies. It reads `TEAM_ALIASES` from the package when it
+loads. `rulesVersion` changes with the module and `TEAM_ALIASES`; put it in the
+keys of cached OWNERS results.
+
+To change the module in this repository, run `pnpm build:types` and commit
+`ownership-checks/types/owners.d.mts`.
 
 ## Authentication
 
@@ -63,7 +115,7 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   pull_request_review:
-    types: [submitted, dismissed]
+    types: [submitted, edited, dismissed]
   merge_group:
   workflow_dispatch:
     inputs:
@@ -92,7 +144,8 @@ request. It also covers fork pull requests, which get no `id-token` on
 `pull_request` events.
 
 Reviews on a fork pull request run without an `id-token`. To evaluate them too,
-add a `workflow_run` trigger for a workflow that runs on `pull_request_review`.
+add a `workflow_run` trigger for a workflow that runs on `pull_request_review`
+with the types `submitted`, `edited`, and `dismissed`, or with no type filter.
 The job looks up the open pull request whose head is that run's head:
 
 ```yaml
@@ -128,14 +181,117 @@ publisher in the ruleset. Re-evaluate the affected PRs.
 
 - An `OWNERS` file at the root of the default branch. Each line is a pattern
   (`*`, a repo-relative directory such as `packages/cli/`, or an exact
-  repo-relative path), one
-  `@n8n-io/<team>` handle, and optionally `required`. A repository without an
-  `OWNERS` file gets an `error` status.
+  repo-relative path), one owner, and optionally `required` or `involved`. The
+  owner is an `@n8n-io/<team>` handle, a [team alias](#team-aliases), or a
+  `user:@<login>` [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
+  `error` status.
 - `DEVHUB_URL` (or `devhub-url`) is only used for the ownership comment. Without
   it, the comment job is skipped.
 
 A DevHub outage does not affect the verdict. Failure to verify approvals
 against GitHub still does not produce a pass.
+
+## User owners
+
+An `OWNERS` rule can name a GitHub user in place of a team. Put `user:` before
+the user handle:
+
+```
+packages/cli/src/sso/  user:@alice  required
+packages/cli/src/ldap/ user:@bob    involved
+```
+
+The prefix keeps a team handle without its team, such as `@n8n-io`, an invalid
+rule.
+
+- `required`: An approval from that user is necessary. The PR author cannot
+  approve their own PR, so a PR from that user stays pending. Use `involved`
+  if the owner can change these files without a second review.
+- `involved`: The user must approve, or must be the PR author.
+- The count must be 1. A rule such as `user:@alice required(2)` is not valid.
+- The user must be an active member of the organization. If the user leaves,
+  the rule cannot pass until `OWNERS` names a different owner.
+
+Reviewer assignment requests a review from the user, except when the user is
+the PR author. The user must have read access to the repository. Each user gets
+a separate request. If GitHub rejects a user with HTTP 422 (the user cannot
+review), the action writes a warning and still requests the other owners. Other
+errors fail the run. If GitHub rejects every user and no teams match, the run
+fails. Team aliases cannot name users.
+
+## Approvals for required files only
+
+A reviewer can approve only the files that have a `required` or `involved`
+owner. To do this, write `!required` in the approval message. The marker is
+not case-sensitive. A letter, digit, `_`, or `-` must not touch it, so
+`!required.` and `(!required)` count, but `LGTM!required` and
+`!required-reviews` do not. GitHub counts
+this approval for the general approval rule of the branch, but the approval
+does not cover the other files in the PR. Other files are files without an
+owner, files with an owner but no `required` or `involved` option, and test
+files.
+
+- A `!required` approval counts toward owner rules as usual.
+- If the PR has other files and all approvals use `!required`,
+  `Required Reviews` stays `pending` with
+  `Waiting for approval from: any reviewer without !required for <n> other files`.
+- One approval without `!required` removes this block. The reviewer must not
+  be the author and must have write or admin access to the repository. GitHub
+  does not count approvals from other users, so they do not remove the block.
+- The latest approval of each reviewer applies. To change it, edit the
+  approval message or submit a new approval. The `edited` review trigger
+  makes the workflow evaluate the PR again after an edit.
+
+PRs without a `!required` approval get the same result as before. When a PR
+has other files and a `!required` approval, the check requires one full
+approval. If the branch requires more than one approval, GitHub can count
+`!required` approvals for the remaining approvals.
+
+The check reads the current approval message. A user with write access can
+edit the message of a review from a different user and remove `!required`.
+GitHub keeps the edit history of the review, so you can find such edits. The
+result is then the same as an approval without `!required`.
+
+## Team aliases
+
+An `OWNERS` rule can use an alias from [`TEAM_ALIASES`](./TEAM_ALIASES) in
+place of a team handle. Each line is an alias handle, `or` or `and`, and one or
+more team handles:
+
+```
+@n8n-io/ai                    or   @n8n-io/ai-agents @n8n-io/ai-assistant @n8n-io/ai-trust
+@n8n-io/developer-experience  or   @n8n-io/qa-dx
+```
+
+- `or` (any team): The alias is one owner. An approval from an active member
+  of any listed team counts. For `involved(k)`, an author who is an active
+  member of any listed team counts as one reviewer.
+- `and` (all teams): Each listed team is a separate owner, as if `OWNERS` had
+  one rule for each team. Each team must give the approvals that the rule
+  requires.
+
+For example, with these aliases and `OWNERS` rules:
+
+```
+# TEAM_ALIASES
+@n8n-io/ai     or   @n8n-io/ai-agents @n8n-io/ai-trust
+@n8n-io/infra  and  @n8n-io/platform @n8n-io/security
+
+# OWNERS
+packages/ai/     @n8n-io/ai     required
+packages/infra/  @n8n-io/infra  required(2)
+```
+
+- A change in `packages/ai/` needs 1 approval from a member of `ai-agents` or
+  `ai-trust`.
+- A change in `packages/infra/` needs 2 approvals from members of `platform`
+  and 2 approvals from members of `security`. A reviewer who is a member of
+  both teams counts for each team.
+
+Reviewer assignment requests every listed team for both modes. An alias has
+priority over a GitHub team with the same handle. Targets must be teams in the
+same organization as the alias, not other aliases. The file ships with the
+action, so a change takes effect in a repository when it updates its pin.
 
 ## Inputs
 

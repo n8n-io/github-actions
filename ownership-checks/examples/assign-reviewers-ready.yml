@@ -4,8 +4,7 @@ on:
   pull_request:
     types: [ready_for_review]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   assign-reviewers:
@@ -15,11 +14,20 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: write
     steps:
-      - uses: n8n-io/github-actions/ownership-checks/actions/assign-reviewers@<sha> # ownership-checks/vX.Y.Z
+      # GITHUB_TOKEN cannot read organization teams.
+      - name: Generate App Token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          token: ${{ github.token }}
+          app-id: ${{ secrets.N8N_ASSISTANT_APP_ID }}
+          private-key: ${{ secrets.N8N_ASSISTANT_PRIVATE_KEY }}
+          permission-contents: read
+          permission-members: read
+          permission-pull-requests: write
+
+      - name: Assign reviewer teams
+        uses: n8n-io/github-actions/ownership-checks/actions/assign-reviewers@<sha> # ownership-checks/vX.Y.Z
+        with:
+          token: ${{ steps.app-token.outputs.token }}
           owners: required

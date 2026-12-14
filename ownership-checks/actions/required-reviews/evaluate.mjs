@@ -1,4 +1,4 @@
-import { collectApprovers, missingApprovals, resolveRequiredTeams } from './policy.mjs';
+import { collectApprovers, isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from './policy.mjs';
 
 const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const baseHead = pr => ({ baseSha: pr.base.sha, headSha: pr.head.sha });
@@ -72,7 +72,7 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
 
     const membershipChecks = new Map();
     const isMember = async (team, login) => {
-      const path = `/orgs/n8n-io/teams/${encodeURIComponent(team)}/memberships/${encodeURIComponent(login.toLowerCase())}`;
+      const path = `/orgs/n8n-io${team ? `/teams/${encodeURIComponent(team)}` : ''}/memberships/${encodeURIComponent(login.toLowerCase())}`;
       if (!membershipChecks.has(path)) membershipChecks.set(path, github.request(path, { allowMissing: true }));
       return (await membershipChecks.get(path))?.state === 'active';
     };
@@ -103,29 +103,49 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
         throw new Error('GitHub did not return an OWNERS file');
       }
 
-      const { rules } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
-      const teams = Object.entries(rules);
-      if (!teams.length) return ['success', 'No team approval is required for these changes'];
+      const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
+      const teams = Object.values(rules);
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
-      if (n8n && approvers.includes('n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
+      if (n8n && approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
 
       const author = pr.user?.login;
-      const reviewers = approvers.filter(approver => approver.toLowerCase() !== author?.toLowerCase());
+      const reviewApprovals = approvers.filter(({ login }) => login !== author?.toLowerCase());
+      const reviewers = reviewApprovals.map(({ login }) => login);
+      const otherSet = new Set(otherPaths);
+      const otherFiles = files.filter(file => otherSet.has(file.filename) || otherSet.has(file.previous_filename ?? '')).length;
+      // GitHub counts a `!required` approval, so the other files need a full approval that GitHub also counts.
+      let needsFullApproval = otherFiles > 0 && reviewApprovals.some(({ requiredOnly }) => requiredOnly);
+      for (const { login, requiredOnly } of reviewApprovals) {
+        if (!needsFullApproval) break;
+        if (requiredOnly) continue;
+        const access = await github.request(`${root}/collaborators/${encodeURIComponent(login)}/permission`, { allowMissing: true });
+        if (['admin', 'write'].includes(access?.permission)) needsFullApproval = false;
+      }
+      if (!teams.length && !needsFullApproval) return ['success', 'No owner approval is required for these changes'];
       const missing = [];
-      for (const [handle, rule] of teams) {
-        const team = handle.split('/')[1];
-        const authorIsMember = rule.involved > 0 && author ? await isMember(team, author) : false;
+      for (const rule of teams) {
+        const isGroupMember = async login => {
+          for (const handle of rule.teams) {
+            if (isUserHandle(handle)
+              ? handle.slice(1) === login.toLowerCase() && await isMember('', login)
+              : await isMember(handle.split('/')[1], login)) return true;
+          }
+          return false;
+        };
+        const authorIsMember = rule.involved > 0 && author ? await isGroupMember(author) : false;
         let approvals = 0;
         for (const login of reviewers) {
           if (missingApprovals(rule, approvals, authorIsMember) === 0) break;
-          if (await isMember(team, login)) approvals++;
+          if (await isGroupMember(login)) approvals++;
         }
         const needed = missingApprovals(rule, approvals, authorIsMember);
-        if (needed > 0) missing.push(needed === 1 ? team : `${needed} from ${team}`);
+        const name = rule.teams.map(ownerName).join(' or ');
+        if (needed > 0) missing.push(needed === 1 ? name : `${needed} from ${name}`);
       }
+      if (needsFullApproval) missing.push(`any reviewer without !required for ${otherFiles} other file${otherFiles === 1 ? '' : 's'}`);
       return missing.length
         ? ['pending', `Waiting for approval from: ${missing.join(', ')}`]
-        : ['success', `All required team approvals are present (${teams.length} team${teams.length === 1 ? '' : 's'})`];
+        : ['success', `All required owner approvals are present (${teams.length} owner${teams.length === 1 ? '' : 's'})`];
     })();
 
     await assertSamePullRequest();
