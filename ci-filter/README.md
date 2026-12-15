@@ -100,8 +100,9 @@ filters:
 `on` > `repo` > `forks` > `force_label` > `drafts` > `any_of` > `paths`
 
 - `force_label` overrides `drafts: false` and `paths`, never `on`, `repo`, or `forks`.
-- Path patterns use gitignore-style last-match-wins semantics with `!` negation and dotfile-safe `**` globs.
-- `@group` references expand in place.
+- Path patterns are root-anchored (e.g. `README.md` matches only at the repo root; use `**/README.md` to match at any depth) and evaluated in last-match-wins order with `!` negation and dotfile-safe `**` globs.
+- `@group` references expand in place. Negated group references (`!@group`) are rejected; put negations inside the group definition.
+- On `pull_request` and `pull_request_review` events, `filter` mode expects GitHub's default test-merge checkout (it diffs `HEAD^2` against the merge base so stacked PRs don't inherit base-branch drift). Do not override `actions/checkout`'s `ref:` to the PR head SHA on those events.
 
 ## Inputs
 
@@ -110,7 +111,7 @@ filters:
 | `mode` | yes | `filter` or `validate` |
 | `filters` | no | Inline filter definitions (`mode=filter`, mutually exclusive with `config`) |
 | `config` | no | Path to a declarative policy YAML file in the caller repo (`mode=filter`) |
-| `base-ref` | no | Base branch for diff. Auto-detected from PR / merge group / repo default branch if omitted. |
+| `base-ref` | no | Base branch for diff. Auto-detected from PR, merge group, or `github.event.repository.default_branch` (falling back to `main`). Pass `base-ref` explicitly on events without PR, merge-group, or `repository` payload data (such as `schedule`) if the default branch is not `main`. |
 | `job-results` | no | JSON `needs` context (`mode=validate`) |
 | `incremental-base` | no | Full 40-char SHA of a previous green PR commit (`mode=filter`). Falls back to the full PR if unsafe. |
 
@@ -120,8 +121,8 @@ filters:
 |--------|-------------|
 | `results` | JSON object `{ "<filter>": true\|false }` |
 | `changed-files` | Newline-separated changed files (empty if count exceeds `CI_FILTER_MAX_CHANGED_FILES`, default `1000`) |
-| `added-files` | Newline-separated files newly added in this PR |
+| `added-files` | Newline-separated files newly added in this PR (or since `incremental-base` when `incremental` is `'true'`) |
 | `base-ref` | Resolved base ref used for the diff |
 | `merge-base` | Merge-base SHA between base ref and PR head |
 | `diff-base` | `incremental-base` when incremental mode was used, otherwise `merge-base` |
-| `incremental` | `'true'` when `changed-files` holds only the incremental delta |
+| `incremental` | `'true'` when `changed-files` and `added-files` hold only the incremental delta since `incremental-base` |

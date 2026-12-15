@@ -158,7 +158,6 @@ const VALID_FILTER_KEYS = new Set([
 ]);
 const VALID_EVENTS = new Set([
 	'pull_request',
-	'pull_request_target',
 	'pull_request_review',
 	'merge_group',
 	'push',
@@ -518,6 +517,11 @@ function expandPathPatterns(patterns, groups, context, stack = new Set()) {
 	/** @type {string[]} */
 	const expanded = [];
 	for (const pat of patterns) {
+		if (pat.startsWith('!@')) {
+			throw new Error(
+				`Negated group reference "${pat}" is not supported in ${context}; put negations inside the group instead`,
+			);
+		}
 		if (pat.startsWith('@')) {
 			const groupName = pat.slice(1);
 			const groupPatterns = groups.get(groupName);
@@ -754,7 +758,7 @@ export function evaluatePolicy(config, changedFiles, context = {}) {
 
 // --- Git operations ---
 
-const SAFE_REF = /^[a-zA-Z0-9_./-]+$/;
+const SAFE_REF = /^[a-zA-Z0-9_./][a-zA-Z0-9_./-]*$/;
 
 /**
  * Ref to diff against the base branch.
@@ -992,7 +996,7 @@ export function getIncrementalChanges(lastGreenSha, headRef = 'HEAD') {
 	return {
 		changedFiles: gitLines(`git diff --name-only --no-renames ${lastGreenSha} ${headRef}`),
 		addedFiles: gitLines(
-			`git diff --name-only --no-renames --diff-filter=A ${lastGreenSha} ${headRef}`,
+			`git diff --name-only --find-renames --diff-filter=A ${lastGreenSha} ${headRef}`,
 		),
 	};
 }
@@ -1183,7 +1187,7 @@ export function runValidate() {
 
 // --- Main (only when run directly, not when imported by tests) ---
 
-if (resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
+if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
 	const mode = process.env.INPUT_MODE;
 	if (mode === 'filter') {
 		runFilter();

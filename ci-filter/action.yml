@@ -70,4 +70,4 @@ runs:
         INPUT_IS_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
         INPUT_IS_DRAFT: ${{ github.event.pull_request.draft == true }}
         INPUT_PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-      run: node ${{ github.action_path }}/scripts/ci-filter.mjs
+      run: node "${{ github.action_path }}/scripts/ci-filter.mjs"

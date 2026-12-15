@@ -384,6 +384,7 @@ describe('getChangedFiles', () => {
 	});
 
 	it('getMergeBase returns the common ancestor commit', () => {
+		getChangedFiles('main');
 		const mergeBase = getMergeBase();
 		assert.match(mergeBase, /^[a-f0-9]{40}$/);
 		const expected = git(['merge-base', 'FETCH_HEAD', 'HEAD']);
@@ -393,6 +394,7 @@ describe('getChangedFiles', () => {
 	it('rejects unsafe base refs', () => {
 		assert.throws(() => getChangedFiles('main; rm -rf /'), /Unsafe/);
 		assert.throws(() => getChangedFiles('main$evil'), /Unsafe/);
+		assert.throws(() => getChangedFiles('--upload-pack=evil'), /Unsafe/);
 	});
 
 	it('getAddedFiles returns only added files, not modified or moved ones', () => {
@@ -750,6 +752,16 @@ describe('getIncrementalChanges', () => {
 		assert.deepEqual(getIncrementalChanges(head).changedFiles, []);
 	});
 
+	it('excludes renamed files from incremental addedFiles', () => {
+		git(['checkout', '-b', 'with-rename', head]);
+		git(['mv', 'new.test.ts', 'renamed.test.ts']);
+		git(['commit', '-m', 'Rename test']);
+		const result = getIncrementalChanges(head);
+		assert.deepEqual(result.addedFiles, []);
+		assert.deepEqual(result.changedFiles?.sort(), ['new.test.ts', 'renamed.test.ts']);
+		git(['checkout', 'pr-branch']);
+	});
+
 	it('rejects a value that is not a full SHA', () => {
 		assert.match(getIncrementalChanges('HEAD~1; rm -rf /').reason ?? '', /not a full commit SHA/);
 	});
@@ -1026,8 +1038,19 @@ filters:
 			/Unknown event "typo_event"/,
 		);
 		assert.throws(
+			() => parsePolicyConfig('filters:\n  a:\n    on: [pull_request_target]\n    paths: ["**"]'),
+			/Unknown event "pull_request_target"/,
+		);
+		assert.throws(
 			() => parsePolicyConfig('filters:\n  a:\n    paths:\n      - "@missing"'),
 			/Unknown group "@missing"/,
+		);
+		assert.throws(
+			() =>
+				parsePolicyConfig(
+					'groups:\n  docs:\n    - "**/*.md"\nfilters:\n  a:\n    paths:\n      - "!@docs"',
+				),
+			/Negated group reference "!@docs" is not supported/,
 		);
 		assert.throws(
 			() => parsePolicyConfig('filters:\n  a:\n    any_of: [b]\n  b:\n    any_of: [a]'),
