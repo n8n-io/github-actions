@@ -2,8 +2,12 @@
   "name": "@n8n/github-actions",
   "private": true,
   "description": "Shared GitHub Actions for n8n-io repositories",
+  "exports": {
+    "./ci-filter": "./ci-filter/scripts/ci-filter.mjs"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test:ci-filter": "node --test ci-filter/__tests__/ci-filter.test.mjs",
     "build:types": "tsc --strict --allowJs --declaration --emitDeclarationOnly --module esnext --target esnext --moduleResolution bundler --types node --outDir ownership-checks/types ownership-checks/scripts/owners.mjs",
     "test:ownership-checks": "node --test ownership-checks/actions/*/*.test.mjs"
   },
