@@ -12,20 +12,20 @@ const base = 'b'.repeat(40);
 const defaultBranch = 'c'.repeat(40);
 const ownersSha = 'd'.repeat(40);
 
-function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {}, reviews, permissions = {} } = {}) {
+function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {}, reviews, permissions = {}, repository: repoName = repository } = {}) {
   const statuses = [];
   const calls = [];
-  const repo = { full_name: repository, default_branch: 'master' };
+  const repo = { full_name: repoName, default_branch: 'master' };
   const pr = { number: 7, state: 'open', head: { sha: head, ref: 'feature', repo }, base: { sha: base, ref: 'master', repo }, labels: [] };
   const review = { user: { login: 'alice' }, state: 'APPROVED' };
   const membership = { state: 'active' };
   const owners = { text: '* @n8n-io/platform required' };
   const options = {
-    repository,
+    repository: repoName,
     pullRequestNumber: 7,
     eventHeadSha: head,
     eventName: 'pull_request_review',
-    runUrl: `https://github.com/${repository}/actions/runs/1`,
+    runUrl: `https://github.com/${repoName}/actions/runs/1`,
     github: createGitHubClient('test-token', async (url, init) => {
       const path = new URL(url).pathname;
       calls.push(path);
@@ -393,6 +393,15 @@ test('a !required approval does not cover test files of a required owner', async
   const { options, statuses } = fixture({ files: [{ filename: 'src/service.ts' }, { filename: 'src/service.test.ts' }], reviews });
   assert.equal(await runRequiredReviews(options), 'pending');
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: any reviewer without !required for 1 other file');
+});
+
+test('n8n Release Helper approval overrides required reviews in any repository', async () => {
+  for (const repoName of ['n8n-io/n8n', 'n8n-io/other-repo']) {
+    const reviews = [{ user: { login: 'n8n-release-helper[bot]' }, state: 'APPROVED' }];
+    const { options, statuses } = fixture({ repository: repoName, reviews });
+    assert.equal(await runRequiredReviews(options), 'success');
+    assert.equal(statuses.at(-1).description, 'Owners check skipped by n8n Release Helper');
+  }
 });
 
 test('the latest approval of each reviewer decides whether it is !required', () => {

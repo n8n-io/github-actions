@@ -106,7 +106,7 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
       const teams = Object.values(rules);
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
-      if (n8n && approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
+      if (approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
 
       const author = pr.user?.login;
       const reviewApprovals = approvers.filter(({ login }) => login !== author?.toLowerCase());
