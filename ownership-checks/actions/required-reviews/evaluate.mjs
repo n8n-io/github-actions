@@ -106,24 +106,26 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
       const teams = Object.values(rules);
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
-      if (approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
+      const hasReleaseHelper = approvers.some(({ login }) => login === 'n8n-release-helper[bot]');
+      const activeTeams = hasReleaseHelper ? teams.filter(rule => rule.noOverride) : teams;
+      if (hasReleaseHelper && !activeTeams.length) return ['success', 'Owners check skipped by n8n Release Helper'];
 
       const author = pr.user?.login;
-      const reviewApprovals = approvers.filter(({ login }) => login !== author?.toLowerCase());
+      const reviewApprovals = approvers.filter(({ login }) => login !== author?.toLowerCase() && login !== 'n8n-release-helper[bot]');
       const reviewers = reviewApprovals.map(({ login }) => login);
       const otherSet = new Set(otherPaths);
       const otherFiles = files.filter(file => otherSet.has(file.filename) || otherSet.has(file.previous_filename ?? '')).length;
       // GitHub counts a `!required` approval, so the other files need a full approval that GitHub also counts.
-      let needsFullApproval = otherFiles > 0 && reviewApprovals.some(({ requiredOnly }) => requiredOnly);
+      let needsFullApproval = !hasReleaseHelper && otherFiles > 0 && reviewApprovals.some(({ requiredOnly }) => requiredOnly);
       for (const { login, requiredOnly } of reviewApprovals) {
         if (!needsFullApproval) break;
         if (requiredOnly) continue;
         const access = await github.request(`${root}/collaborators/${encodeURIComponent(login)}/permission`, { allowMissing: true });
         if (['admin', 'write'].includes(access?.permission)) needsFullApproval = false;
       }
-      if (!teams.length && !needsFullApproval) return ['success', 'No owner approval is required for these changes'];
+      if (!activeTeams.length && !needsFullApproval) return ['success', 'No owner approval is required for these changes'];
       const missing = [];
-      for (const rule of teams) {
+      for (const rule of activeTeams) {
         const isGroupMember = async login => {
           for (const handle of rule.teams) {
             if (isUserHandle(handle)
@@ -145,7 +147,7 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       if (needsFullApproval) missing.push(`any reviewer without !required for ${otherFiles} other file${otherFiles === 1 ? '' : 's'}`);
       return missing.length
         ? ['pending', `Waiting for approval from: ${missing.join(', ')}`]
-        : ['success', `All required owner approvals are present (${teams.length} owner${teams.length === 1 ? '' : 's'})`];
+        : ['success', `All required owner approvals are present (${activeTeams.length} owner${activeTeams.length === 1 ? '' : 's'})`];
     })();
 
     await assertSamePullRequest();

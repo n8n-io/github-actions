@@ -13,8 +13,8 @@ function checkout(owners) {
   return root;
 }
 
-test('a valid OWNERS file with aliases and user owners has no errors', () => {
-  const root = checkout('* @n8n-io/platform\npackages/cli/ @n8n-io/ai required\npackages/cli/index.ts user:@alice involved\n');
+test('a valid OWNERS file with aliases, user owners, and no-override has no errors', () => {
+  const root = checkout('* @n8n-io/platform\npackages/cli/ @n8n-io/ai required no-override\npackages/cli/index.ts user:@alice involved no-override\n');
   assert.deepEqual(runValidateOwners({ root }), []);
 });
 

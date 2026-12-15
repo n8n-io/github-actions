@@ -154,9 +154,9 @@ test('required and involved counts apply together; the author only counts toward
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: 3 from platform');
   const rules = '* @n8n-io/platform required(2)\nlegacy/ @n8n-io/platform involved(3)';
   assert.deepEqual(resolveRequiredTeams([{ filename: 'src/service.ts', previous_filename: 'legacy/service.ts' }], rules).rules, {
-    '@n8n-io/platform': { teams: ['@n8n-io/platform'], approvals: 2, involved: 3, files: ['legacy/service.ts', 'src/service.ts'] },
+    '@n8n-io/platform': { teams: ['@n8n-io/platform'], approvals: 2, involved: 3, files: ['legacy/service.ts', 'src/service.ts'], noOverride: false },
   });
-  for (const option of ['required(0)', 'involved(6)', 'required involved']) {
+  for (const option of ['required(0)', 'involved(6)', 'required involved', 'no-override', 'required unknown', 'required no-override extra']) {
     assert.throws(() => resolveRequiredTeams([], `* @n8n-io/platform ${option}`), /Invalid OWNERS/);
   }
 });
@@ -200,9 +200,9 @@ test('OWNERS resolves or aliases to one rule and and aliases to one rule per tea
       '@acme/qa': ['release/notes.md'],
     },
     rules: {
-      '@acme/design @acme/ui': { teams: ['@acme/design', '@acme/ui'], approvals: 2, involved: 0, files: ['src/page.ts'] },
-      '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1, files: ['release/notes.md', 'release/plan.md'] },
-      '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1, files: ['release/plan.md'] },
+      '@acme/design @acme/ui': { teams: ['@acme/design', '@acme/ui'], approvals: 2, involved: 0, files: ['src/page.ts'], noOverride: false },
+      '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1, files: ['release/notes.md', 'release/plan.md'], noOverride: false },
+      '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1, files: ['release/plan.md'], noOverride: false },
     },
     otherPaths: [],
   });
@@ -258,8 +258,8 @@ test('OWNERS accepts user handles with a count of 1 and rejects invalid user han
     teams: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
     owners: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
     rules: {
-      '@alice': { teams: ['@alice'], approvals: 1, involved: 0, files: ['src/service.ts'] },
-      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1, files: ['docs/page.md'] },
+      '@alice': { teams: ['@alice'], approvals: 1, involved: 0, files: ['src/service.ts'], noOverride: false },
+      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1, files: ['docs/page.md'], noOverride: false },
     },
     otherPaths: [],
   });
@@ -274,8 +274,8 @@ test('parsed entries keep their line, owner, and alias groups, and resolve like 
   const content = '# comment\n* @acme/web\n\ndocs/ user:@Alice required';
   const entries = parseOwners(content, aliases);
   assert.deepEqual(entries, [
-    { pattern: '*', owner: '@acme/web', groups: [['@acme/design', '@acme/ui']], review: undefined, count: 1, line: 2 },
-    { pattern: 'docs/', owner: '@alice', groups: [['@alice']], review: 'required', count: 1, line: 4 },
+    { pattern: '*', owner: '@acme/web', groups: [['@acme/design', '@acme/ui']], review: undefined, count: 1, noOverride: false, line: 2 },
+    { pattern: 'docs/', owner: '@alice', groups: [['@alice']], review: 'required', count: 1, noOverride: false, line: 4 },
   ]);
   const files = [{ filename: 'docs/a.md' }, { filename: 'src/a.test.ts' }];
   assert.deepEqual(resolveOwnership(files, entries), resolveOwnership(files, content, { aliases }));
@@ -402,6 +402,41 @@ test('n8n Release Helper approval overrides required reviews in any repository',
     assert.equal(await runRequiredReviews(options), 'success');
     assert.equal(statuses.at(-1).description, 'Owners check skipped by n8n Release Helper');
   }
+});
+
+test('no-override prevents n8n Release Helper from skipping that owner rule', async () => {
+  const reviews = [{ user: { login: 'n8n-release-helper[bot]' }, state: 'APPROVED' }];
+  const files = [{ filename: 'docs/SUMMARY.md' }, { filename: 'src/service.ts' }];
+  const { options, owners, statuses, pr } = fixture({ repository: 'n8n-io/n8n-docs', files, reviews });
+  const members = new Set(['docs-admins/alice']);
+  const request = options.github.request;
+  options.github.request = (path, init) => {
+    const membership = /\/teams\/([^/]+)\/memberships\/([^/]+)$/.exec(path);
+    return membership ? Promise.resolve(members.has(`${membership[1]}/${membership[2]}`) ? { state: 'active' } : null) : request(path, init);
+  };
+  owners.text = 'src/ @n8n-io/platform required\ndocs/SUMMARY.md @n8n-io/docs-admins required no-override';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: docs-admins');
+
+  // Once the no-override owner approves, the normal rule remains skipped by Release Helper.
+  reviews.push({ user: { login: 'alice' }, state: 'APPROVED' });
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
+
+  // involved no-override still counts a team member PR author.
+  reviews.pop();
+  owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins involved no-override';
+  pr.user = { login: 'alice' };
+  assert.equal(await runRequiredReviews(options), 'success');
+});
+
+test('no-override also blocks n8n Release Helper when a rename touches the protected path', async () => {
+  const reviews = [{ user: { login: 'n8n-release-helper[bot]' }, state: 'APPROVED' }];
+  const files = [{ filename: 'docs/OTHER.md', previous_filename: 'docs/SUMMARY.md' }];
+  const { options, owners, statuses } = fixture({ repository: 'n8n-io/n8n-docs', files, reviews });
+  owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins required no-override';
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: docs-admins');
 });
 
 test('the latest approval of each reviewer decides whether it is !required', () => {

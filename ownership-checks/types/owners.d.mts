@@ -53,6 +53,7 @@ export type ReviewRule = {
     approvals: number;
     involved: number;
     files: string[];
+    noOverride: boolean;
 };
 export type OwnersEntry = {
     pattern: string;
@@ -60,6 +61,7 @@ export type OwnersEntry = {
     groups: string[][];
     review?: "required" | "involved";
     count: number;
+    noOverride: boolean;
     line: number;
 };
 export type TeamAliases = Map<string, string[][]>;
