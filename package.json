@@ -14,7 +14,7 @@
   "devDependencies": {
     "@actions/core": "1.11.1",
     "@actions/github": "9.0.0",
-    "@types/node": "26.2.0",
+    "@types/node": "26.6.12",
     "typescript": "5.9.3"
   }
 }
