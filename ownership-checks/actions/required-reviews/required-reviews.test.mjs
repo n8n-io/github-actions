@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createGitHubClient, runRequiredReviews } from './evaluate.mjs';
-import { collectApprovers, resolveRequiredTeams } from './policy.mjs';
+import { collectApprovers, matchesAutoapproveIgnore, resolveRequiredTeams } from './policy.mjs';
 import { isTestFile, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, rulesVersion } from '../../scripts/owners.mjs';
 
 const repository = 'n8n-io/n8n';
@@ -12,7 +12,7 @@ const base = 'b'.repeat(40);
 const defaultBranch = 'c'.repeat(40);
 const ownersSha = 'd'.repeat(40);
 
-function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {}, reviews, permissions = {}, repository: repoName = repository } = {}) {
+function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {}, reviews, permissions = {}, repository: repoName = repository, autoapproveIgnore = null } = {}) {
   const statuses = [];
   const calls = [];
   const repo = { full_name: repoName, default_branch: 'master' };
@@ -20,6 +20,7 @@ function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {},
   const review = { user: { login: 'alice' }, state: 'APPROVED' };
   const membership = { state: 'active' };
   const owners = { text: '* @n8n-io/platform required' };
+  const ignore = { text: autoapproveIgnore };
   const options = {
     repository: repoName,
     pullRequestNumber: 7,
@@ -39,6 +40,11 @@ function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {},
         assert.equal(new URL(url).searchParams.get('ref'), defaultBranch);
         return Response.json({ type: 'file', encoding: 'base64', sha: ownersSha, content: Buffer.from(owners.text).toString('base64') });
       }
+      if (path.endsWith('/contents/.autoapproveignore')) {
+        assert.equal(new URL(url).searchParams.get('ref'), defaultBranch);
+        if (ignore.text === null) return new Response(null, { status: 404 });
+        return Response.json({ type: 'file', encoding: 'base64', sha: ownersSha, content: Buffer.from(ignore.text).toString('base64') });
+      }
       if (path.endsWith('/files')) {
         onFiles(pr);
         return Response.json(files);
@@ -50,7 +56,7 @@ function fixture({ files = [{ filename: 'src/service.ts' }], onFiles = () => {},
       assert.fail(`Unexpected request: ${path}`);
     }),
   };
-  return { options, statuses, calls, review, membership, owners, pr };
+  return { options, statuses, calls, review, membership, owners, ignore, pr };
 }
 
 test('each verdict uses GitHub for ownership, reviews, and team membership', async () => {
@@ -154,9 +160,9 @@ test('required and involved counts apply together; the author only counts toward
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: 3 from platform');
   const rules = '* @n8n-io/platform required(2)\nlegacy/ @n8n-io/platform involved(3)';
   assert.deepEqual(resolveRequiredTeams([{ filename: 'src/service.ts', previous_filename: 'legacy/service.ts' }], rules).rules, {
-    '@n8n-io/platform': { teams: ['@n8n-io/platform'], approvals: 2, involved: 3, files: ['legacy/service.ts', 'src/service.ts'], noOverride: false },
+    '@n8n-io/platform': { teams: ['@n8n-io/platform'], approvals: 2, involved: 3, files: ['legacy/service.ts', 'src/service.ts'] },
   });
-  for (const option of ['required(0)', 'involved(6)', 'required involved', 'no-override', 'required unknown', 'required no-override extra']) {
+  for (const option of ['required(0)', 'involved(6)', 'required involved']) {
     assert.throws(() => resolveRequiredTeams([], `* @n8n-io/platform ${option}`), /Invalid OWNERS/);
   }
 });
@@ -200,9 +206,9 @@ test('OWNERS resolves or aliases to one rule and and aliases to one rule per tea
       '@acme/qa': ['release/notes.md'],
     },
     rules: {
-      '@acme/design @acme/ui': { teams: ['@acme/design', '@acme/ui'], approvals: 2, involved: 0, files: ['src/page.ts'], noOverride: false },
-      '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1, files: ['release/notes.md', 'release/plan.md'], noOverride: false },
-      '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1, files: ['release/plan.md'], noOverride: false },
+      '@acme/design @acme/ui': { teams: ['@acme/design', '@acme/ui'], approvals: 2, involved: 0, files: ['src/page.ts'] },
+      '@acme/qa': { teams: ['@acme/qa'], approvals: 1, involved: 1, files: ['release/notes.md', 'release/plan.md'] },
+      '@acme/ops': { teams: ['@acme/ops'], approvals: 0, involved: 1, files: ['release/plan.md'] },
     },
     otherPaths: [],
   });
@@ -258,8 +264,8 @@ test('OWNERS accepts user handles with a count of 1 and rejects invalid user han
     teams: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
     owners: { '@alice': ['src/service.ts'], '@bob-smith': ['docs/page.md'] },
     rules: {
-      '@alice': { teams: ['@alice'], approvals: 1, involved: 0, files: ['src/service.ts'], noOverride: false },
-      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1, files: ['docs/page.md'], noOverride: false },
+      '@alice': { teams: ['@alice'], approvals: 1, involved: 0, files: ['src/service.ts'] },
+      '@bob-smith': { teams: ['@bob-smith'], approvals: 0, involved: 1, files: ['docs/page.md'] },
     },
     otherPaths: [],
   });
@@ -274,8 +280,8 @@ test('parsed entries keep their line, owner, and alias groups, and resolve like 
   const content = '# comment\n* @acme/web\n\ndocs/ user:@Alice required';
   const entries = parseOwners(content, aliases);
   assert.deepEqual(entries, [
-    { pattern: '*', owner: '@acme/web', groups: [['@acme/design', '@acme/ui']], review: undefined, count: 1, noOverride: false, line: 2 },
-    { pattern: 'docs/', owner: '@alice', groups: [['@alice']], review: 'required', count: 1, noOverride: false, line: 4 },
+    { pattern: '*', owner: '@acme/web', groups: [['@acme/design', '@acme/ui']], review: undefined, count: 1, line: 2 },
+    { pattern: 'docs/', owner: '@alice', groups: [['@alice']], review: 'required', count: 1, line: 4 },
   ]);
   const files = [{ filename: 'docs/a.md' }, { filename: 'src/a.test.ts' }];
   assert.deepEqual(resolveOwnership(files, entries), resolveOwnership(files, content, { aliases }));
@@ -404,39 +410,89 @@ test('n8n Release Helper approval overrides required reviews in any repository',
   }
 });
 
-test('no-override prevents n8n Release Helper from skipping that owner rule', async () => {
+test('.autoapproveignore blocks n8n Release Helper from overriding OWNERS checks', async () => {
   const reviews = [{ user: { login: 'n8n-release-helper[bot]' }, state: 'APPROVED' }];
   const files = [{ filename: 'docs/SUMMARY.md' }, { filename: 'src/service.ts' }];
-  const { options, owners, statuses, pr } = fixture({ repository: 'n8n-io/n8n-docs', files, reviews });
-  const members = new Set(['docs-admins/alice']);
+  const { options, owners, ignore, statuses, pr } = fixture({
+    repository: 'n8n-io/n8n-docs',
+    files,
+    reviews,
+    autoapproveIgnore: '# Protected files\ndocs/SUMMARY.md\n',
+  });
+  const members = new Set(['docs-admins/alice', 'platform/bob']);
   const request = options.github.request;
   options.github.request = (path, init) => {
     const membership = /\/teams\/([^/]+)\/memberships\/([^/]+)$/.exec(path);
     return membership ? Promise.resolve(members.has(`${membership[1]}/${membership[2]}`) ? { state: 'active' } : null) : request(path, init);
   };
-  owners.text = 'src/ @n8n-io/platform required\ndocs/SUMMARY.md @n8n-io/docs-admins required no-override';
+  owners.text = 'src/ @n8n-io/platform required\ndocs/SUMMARY.md @n8n-io/docs-admins required';
+
+  // Touching an ignored file disables the Release Helper override for the entire PR.
   assert.equal(await runRequiredReviews(options), 'pending');
-  assert.equal(statuses.at(-1).description, 'Waiting for approval from: docs-admins');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: docs-admins, platform');
 
-  // Once the no-override owner approves, the normal rule remains skipped by Release Helper.
+  // All original OWNERS rules must be satisfied; Release Helper itself does not count as an approver.
   reviews.push({ user: { login: 'alice' }, state: 'APPROVED' });
-  assert.equal(await runRequiredReviews(options), 'success');
-  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
+  assert.equal(await runRequiredReviews(options), 'pending');
+  assert.equal(statuses.at(-1).description, 'Waiting for approval from: platform');
 
-  // involved no-override still counts a team member PR author.
-  reviews.pop();
-  owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins involved no-override';
+  reviews.push({ user: { login: 'bob' }, state: 'APPROVED' });
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (2 owners)');
+
+  // When changed files do not match .autoapproveignore, Release Helper still overrides.
+  reviews.length = 1;
+  ignore.text = 'security/\n*.secret\n';
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'Owners check skipped by n8n Release Helper');
+
+  // involved still counts a team member PR author when override is blocked.
+  ignore.text = 'docs/**\n';
+  owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins involved';
   pr.user = { login: 'alice' };
   assert.equal(await runRequiredReviews(options), 'success');
 });
 
-test('no-override also blocks n8n Release Helper when a rename touches the protected path', async () => {
+test('.autoapproveignore blocks n8n Release Helper when a rename touches a matching path', async () => {
   const reviews = [{ user: { login: 'n8n-release-helper[bot]' }, state: 'APPROVED' }];
   const files = [{ filename: 'docs/OTHER.md', previous_filename: 'docs/SUMMARY.md' }];
-  const { options, owners, statuses } = fixture({ repository: 'n8n-io/n8n-docs', files, reviews });
-  owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins required no-override';
+  const { options, owners, statuses } = fixture({
+    repository: 'n8n-io/n8n-docs',
+    files,
+    reviews,
+    autoapproveIgnore: 'docs/SUMMARY.md\n',
+  });
+  owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins required';
   assert.equal(await runRequiredReviews(options), 'pending');
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: docs-admins');
+});
+
+test('matchesAutoapproveIgnore supports globs, directories, dotfiles, comments, and negation', () => {
+  const content = [
+    '# comment',
+    '',
+    'docs/',
+    '!docs/public/**',
+    '*.lock',
+    '.github/workflows/*.yml',
+    '/root-only.txt',
+    'packages/*/config.json',
+  ].join('\n');
+
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'docs/guide.md' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'docs/nested/page.md' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'docs/public/intro.md' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'docs-extra/guide.md' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'pnpm.lock' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'packages/cli/yarn.lock' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: '.github/workflows/release.yml' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'root-only.txt' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'nested/root-only.txt' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'packages/cli/config.json' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'packages/a/b/config.json' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'src/index.ts' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'src/index.ts', previous_filename: 'docs/old.md' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'src/index.ts' }], '# only comments\n\n'), false);
 });
 
 test('the latest approval of each reviewer decides whether it is !required', () => {

@@ -181,12 +181,15 @@ publisher in the ruleset. Re-evaluate the affected PRs.
 
 - An `OWNERS` file at the root of the default branch. Each line is a pattern
   (`*`, a repo-relative directory such as `packages/cli/`, or an exact
-  repo-relative path), one owner, optionally `required` or `involved`, and
-  optionally `no-override` after `required` or `involved`. The
+  repo-relative path), one owner, and optionally `required` or `involved`. The
   owner is an `@n8n-io/<team>` handle, a [team alias](#team-aliases), or a
-  `user:@<login>` [GitHub user](#user-owners). Adding `no-override` prevents an
-  `n8n-release-helper[bot]` approval from skipping that owner rule. A repository
-  without an `OWNERS` file gets an `error` status.
+  `user:@<login>` [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
+  `error` status.
+- An optional `.autoapproveignore` file at the root of the default branch. Each
+  non-empty line is a glob pattern (comments start with `#`, `!` negates a
+  previous pattern, and trailing `/` matches directories). If any changed file
+  in a PR (including the previous path of a rename) matches `.autoapproveignore`,
+  an `n8n-release-helper[bot]` approval does not override the `OWNERS` checks.
 - `DEVHUB_URL` (or `devhub-url`) is only used for the ownership comment. Without
   it, the comment job is skipped.
 

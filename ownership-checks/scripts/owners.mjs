@@ -11,9 +11,9 @@ export const isUserHandle = handle => !handle.includes('/');
 
 /** @typedef {{ filename: string, previous_filename?: string }} ChangedFile */
 // `teams` holds team handles (`@org/team`) and user handles (`@login`, written `user:@login` in OWNERS).
-/** @typedef {{ teams: string[], approvals: number, involved: number, files: string[], noOverride: boolean }} ReviewRule */
+/** @typedef {{ teams: string[], approvals: number, involved: number, files: string[] }} ReviewRule */
 // `groups` are the owner groups after alias expansion; each group is one review rule.
-/** @typedef {{ pattern: string, owner: string, groups: string[][], review?: 'required' | 'involved', count: number, noOverride: boolean, line: number }} OwnersEntry */
+/** @typedef {{ pattern: string, owner: string, groups: string[][], review?: 'required' | 'involved', count: number, line: number }} OwnersEntry */
 // Alias handle to `or` groups of team handles; every group must approve.
 /** @typedef {Map<string, string[][]>} TeamAliases */
 
@@ -79,13 +79,12 @@ export function missingApprovals(rule, approvals, authorIsMember) {
 
 /** @param {string} content @param {TeamAliases} [aliases] @returns {OwnersEntry[]} */
 export function parseOwners(content, aliases = teamAliases) {
-  return lines(content).map(({ fields: [pattern, owner = '', option, modifier, ...extra], number }) => {
+  return lines(content).map(({ fields: [pattern, owner = '', option, ...extra], number }) => {
     const review = /^(required|involved)(?:\((\d+)\))?$/.exec(option ?? '');
     const count = Number(review?.[2] ?? 1);
-    const noOverride = modifier === 'no-override';
     const user = owner.startsWith('user:');
     const team = user ? owner.slice('user:'.length) : owner;
-    if (!(user ? userPattern : handlePattern).test(team) || extra.length || (option && !review) || (modifier && (!review || !noOverride)) || count < 1 || count > 5) {
+    if (!(user ? userPattern : handlePattern).test(team) || extra.length || (option && !review) || count < 1 || count > 5) {
       throw new Error(`Invalid OWNERS rule on line ${number}`);
     }
     if (user && count > 1) throw new Error(`Invalid OWNERS rule on line ${number}: a user owner takes a count of 1`);
@@ -97,7 +96,7 @@ export function parseOwners(content, aliases = teamAliases) {
     const handle = team.toLowerCase();
     const kind = /** @type {'required' | 'involved' | undefined} */ (review?.[1]);
     const groups = (aliases.get(handle) ?? [[handle]]).map(group => [...group]);
-    return { pattern, owner: handle, groups, review: kind, count, noOverride, line: number };
+    return { pattern, owner: handle, groups, review: kind, count, line: number };
   });
 }
 
@@ -162,9 +161,8 @@ export function resolveOwnership(files, owners, { requiredOnly = false, aliases 
     for (const group of entry.groups) {
       for (const team of group) (teams[team] ??= []).push(path);
       if (!entry.review || test) continue;
-      const rule = rules[group.join(' ')] ??= { teams: [...group], approvals: 0, involved: 0, files: [], noOverride: false };
+      const rule = rules[group.join(' ')] ??= { teams: [...group], approvals: 0, involved: 0, files: [] };
       rule.files.push(path);
-      if (entry.noOverride) rule.noOverride = true;
       const key = entry.review === 'required' ? 'approvals' : 'involved';
       rule[key] = Math.max(rule[key], entry.count);
     }
