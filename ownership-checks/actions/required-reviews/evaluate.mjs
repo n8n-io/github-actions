@@ -1,4 +1,4 @@
-import { collectApprovers, isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from './policy.mjs';
+import { collectApprovers, isUserHandle, matchesAutoapproveIgnore, missingApprovals, ownerName, resolveRequiredTeams } from './policy.mjs';
 
 const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const baseHead = pr => ({ baseSha: pr.base.sha, headSha: pr.head.sha });
@@ -106,10 +106,19 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
       const teams = Object.values(rules);
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
-      if (approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) return ['success', 'Owners check skipped by n8n Release Helper'];
+      if (approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) {
+        const autoapproveIgnore = await github.request(`${root}/contents/.autoapproveignore?ref=${defaultBranchSha}`, { allowMissing: true });
+        if (autoapproveIgnore && (autoapproveIgnore.type !== 'file' || autoapproveIgnore.encoding !== 'base64' || !shaPattern.test(autoapproveIgnore.sha) || typeof autoapproveIgnore.content !== 'string')) {
+          throw new Error('GitHub did not return a valid .autoapproveignore file');
+        }
+        const autoapproveIgnored = autoapproveIgnore
+          ? matchesAutoapproveIgnore(files, Buffer.from(autoapproveIgnore.content, 'base64').toString('utf8'))
+          : false;
+        if (!autoapproveIgnored) return ['success', 'Owners check skipped by n8n Release Helper'];
+      }
 
       const author = pr.user?.login;
-      const reviewApprovals = approvers.filter(({ login }) => login !== author?.toLowerCase());
+      const reviewApprovals = approvers.filter(({ login }) => login !== author?.toLowerCase() && login !== 'n8n-release-helper[bot]');
       const reviewers = reviewApprovals.map(({ login }) => login);
       const otherSet = new Set(otherPaths);
       const otherFiles = files.filter(file => otherSet.has(file.filename) || otherSet.has(file.previous_filename ?? '')).length;

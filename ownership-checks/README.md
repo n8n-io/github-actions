@@ -185,6 +185,14 @@ publisher in the ruleset. Re-evaluate the affected PRs.
   owner is an `@n8n-io/<team>` handle, a [team alias](#team-aliases), or a
   `user:@<login>` [GitHub user](#user-owners). A repository without an `OWNERS` file gets an
   `error` status.
+- An optional `.autoapproveignore` file at the root of the default branch. Each
+  non-empty line is a glob pattern supporting `*`, `**` (including dotfiles),
+  `?`, and character classes (`[...]`, `[!...]`). Leading `/` anchors a pattern
+  to the repository root, trailing `/` matches directories, `#` starts a
+  comment, and `!` negates a match. Patterns are evaluated in order with last
+  match wins; `./`-prefixed patterns are rejected. If any changed file in a PR
+  (including the previous path of a rename) matches `.autoapproveignore`, an
+  `n8n-release-helper[bot]` approval does not override the `OWNERS` checks.
 - `DEVHUB_URL` (or `devhub-url`) is only used for the ownership comment. Without
   it, the comment job is skipped.
 
