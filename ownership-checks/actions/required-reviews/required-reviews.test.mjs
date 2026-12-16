@@ -451,6 +451,21 @@ test('.autoapproveignore blocks n8n Release Helper from overriding OWNERS checks
   owners.text = 'docs/SUMMARY.md @n8n-io/docs-admins involved';
   pr.user = { login: 'alice' };
   assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(statuses.at(-1).description, 'All required owner approvals are present (1 owner)');
+});
+
+test('.autoapproveignore is only fetched and validated when n8n Release Helper has approved', async () => {
+  const reviews = [{ user: { login: 'alice' }, state: 'APPROVED' }];
+  const { options, calls } = fixture({ reviews });
+  const request = options.github.request;
+  options.github.request = (path, init) =>
+    path.includes('/contents/.autoapproveignore') ? Promise.resolve({ type: 'dir' }) : request(path, init);
+
+  assert.equal(await runRequiredReviews(options), 'success');
+  assert.equal(calls.filter(path => path.endsWith('/contents/.autoapproveignore')).length, 0);
+
+  reviews.push({ user: { login: 'n8n-release-helper[bot]' }, state: 'APPROVED' });
+  await assert.rejects(runRequiredReviews(options), /valid \.autoapproveignore/);
 });
 
 test('.autoapproveignore blocks n8n Release Helper when a rename touches a matching path', async () => {
@@ -467,14 +482,17 @@ test('.autoapproveignore blocks n8n Release Helper when a rename touches a match
   assert.equal(statuses.at(-1).description, 'Waiting for approval from: docs-admins');
 });
 
-test('matchesAutoapproveIgnore supports globs, directories, dotfiles, comments, and negation', () => {
+test('matchesAutoapproveIgnore supports globs, bracket classes, directories, dotfiles, comments, and negation', () => {
   const content = [
     '# comment',
     '',
     'docs/',
     '!docs/public/**',
     '*.lock',
-    '.github/workflows/*.yml',
+    '.github/workflows/[Rr]elease.yml',
+    'scripts/*.[jt]s',
+    'flags/[!a-z].txt',
+    'literal[1.txt',
     '/root-only.txt',
     'packages/*/config.json',
   ].join('\n');
@@ -486,6 +504,15 @@ test('matchesAutoapproveIgnore supports globs, directories, dotfiles, comments, 
   assert.equal(matchesAutoapproveIgnore([{ filename: 'pnpm.lock' }], content), true);
   assert.equal(matchesAutoapproveIgnore([{ filename: 'packages/cli/yarn.lock' }], content), true);
   assert.equal(matchesAutoapproveIgnore([{ filename: '.github/workflows/release.yml' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: '.github/workflows/Release.yml' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: '.github/workflows/xrelease.yml' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'scripts/run.ts' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'scripts/run.js' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'scripts/run.py' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'flags/1.txt' }], content), true);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'flags/a.txt' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'flags/nested/1.txt' }], content), false);
+  assert.equal(matchesAutoapproveIgnore([{ filename: 'literal[1.txt' }], content), true);
   assert.equal(matchesAutoapproveIgnore([{ filename: 'root-only.txt' }], content), true);
   assert.equal(matchesAutoapproveIgnore([{ filename: 'nested/root-only.txt' }], content), false);
   assert.equal(matchesAutoapproveIgnore([{ filename: 'packages/cli/config.json' }], content), true);
@@ -493,6 +520,10 @@ test('matchesAutoapproveIgnore supports globs, directories, dotfiles, comments, 
   assert.equal(matchesAutoapproveIgnore([{ filename: 'src/index.ts' }], content), false);
   assert.equal(matchesAutoapproveIgnore([{ filename: 'src/index.ts', previous_filename: 'docs/old.md' }], content), true);
   assert.equal(matchesAutoapproveIgnore([{ filename: 'src/index.ts' }], '# only comments\n\n'), false);
+
+  assert.throws(() => matchesAutoapproveIgnore([], './security/\n'), /Unsupported \.autoapproveignore pattern/);
+  assert.throws(() => matchesAutoapproveIgnore([], '!./security/\n'), /Unsupported \.autoapproveignore pattern/);
+  assert.throws(() => matchesAutoapproveIgnore([], '[z-a].txt\n'), /Invalid \.autoapproveignore pattern/);
 });
 
 test('the latest approval of each reviewer decides whether it is !required', () => {

@@ -34,12 +34,30 @@ function globToRegExp(pattern) {
     } else if (ch === '?') {
       regex += '[^/]';
       i++;
+    } else if (ch === '[') {
+      let j = i + 1;
+      const negated = pattern[j] === '!' || pattern[j] === '^';
+      if (negated) j++;
+      if (pattern[j] === ']') j++;
+      while (j < pattern.length && pattern[j] !== ']') j++;
+      if (j >= pattern.length) {
+        regex += '\\[';
+        i++;
+      } else {
+        const body = pattern.slice(i + 1 + (negated ? 1 : 0), j).replace(/[\\\]]/g, '\\$&');
+        regex += `(?!\\/)[${negated ? '^' : ''}${body}]`;
+        i = j + 1;
+      }
     } else {
       regex += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
       i++;
     }
   }
-  return new RegExp(`^${regex}$`);
+  try {
+    return new RegExp(`^${regex}$`);
+  } catch {
+    throw new Error(`Invalid .autoapproveignore pattern: ${pattern}`);
+  }
 }
 
 function compileAutoapproveIgnoreLine(raw) {
@@ -48,6 +66,9 @@ function compileAutoapproveIgnoreLine(raw) {
   const negated = trimmed.startsWith('!');
   let pattern = (negated ? trimmed.slice(1) : trimmed).trim();
   if (!pattern) return null;
+  if (pattern === '.' || pattern.startsWith('./')) {
+    throw new Error(`Unsupported .autoapproveignore pattern: ${trimmed}`);
+  }
   const anchored = pattern.startsWith('/');
   if (anchored) pattern = pattern.slice(1);
   const directoryOnly = pattern.endsWith('/');

@@ -95,26 +95,26 @@ export async function runRequiredReviews({ github, repository, eventName, sha, p
       const ref = await github.request(`${root}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
       const defaultBranchSha = ref.object.sha;
       if (!shaPattern.test(defaultBranchSha)) throw new Error('Invalid default-branch SHA');
-      const [owners, autoapproveIgnore, files] = await Promise.all([
+      const [owners, files] = await Promise.all([
         github.request(`${root}/contents/OWNERS?ref=${defaultBranchSha}`),
-        github.request(`${root}/contents/.autoapproveignore?ref=${defaultBranchSha}`, { allowMissing: true }),
         github.pages(`${prPath}/files`, 3_000),
       ]);
       if (owners.type !== 'file' || owners.encoding !== 'base64' || !shaPattern.test(owners.sha) || typeof owners.content !== 'string') {
         throw new Error('GitHub did not return an OWNERS file');
       }
-      if (autoapproveIgnore && (autoapproveIgnore.type !== 'file' || autoapproveIgnore.encoding !== 'base64' || !shaPattern.test(autoapproveIgnore.sha) || typeof autoapproveIgnore.content !== 'string')) {
-        throw new Error('GitHub did not return a valid .autoapproveignore file');
-      }
 
       const { rules, otherPaths } = resolveRequiredTeams(files, Buffer.from(owners.content, 'base64').toString('utf8'));
       const teams = Object.values(rules);
       const approvers = collectApprovers(await github.pages(`${prPath}/reviews`));
-      const autoapproveIgnored = autoapproveIgnore
-        ? matchesAutoapproveIgnore(files, Buffer.from(autoapproveIgnore.content, 'base64').toString('utf8'))
-        : false;
-      if (!autoapproveIgnored && approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) {
-        return ['success', 'Owners check skipped by n8n Release Helper'];
+      if (approvers.some(({ login }) => login === 'n8n-release-helper[bot]')) {
+        const autoapproveIgnore = await github.request(`${root}/contents/.autoapproveignore?ref=${defaultBranchSha}`, { allowMissing: true });
+        if (autoapproveIgnore && (autoapproveIgnore.type !== 'file' || autoapproveIgnore.encoding !== 'base64' || !shaPattern.test(autoapproveIgnore.sha) || typeof autoapproveIgnore.content !== 'string')) {
+          throw new Error('GitHub did not return a valid .autoapproveignore file');
+        }
+        const autoapproveIgnored = autoapproveIgnore
+          ? matchesAutoapproveIgnore(files, Buffer.from(autoapproveIgnore.content, 'base64').toString('utf8'))
+          : false;
+        if (!autoapproveIgnored) return ['success', 'Owners check skipped by n8n Release Helper'];
       }
 
       const author = pr.user?.login;
