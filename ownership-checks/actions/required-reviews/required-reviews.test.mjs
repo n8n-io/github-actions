@@ -364,19 +364,21 @@ test('the team aliases come from main, and their rules version changes with the 
   await assert.rejects(fetchTeamAliases({ fetcher: async () => new Response('@n8n-io/web any @n8n-io/ui') }), /Invalid team alias/);
 });
 
-test('a read of the team aliases is tried again after a 429, a 5xx or a network error, but not after a 404', async () => {
+test('a read of the team aliases is tried again after a 429, a 5xx, a timeout or a network error, but not after a 404', async () => {
   const read = async (answers) => {
     const waits = [];
     let calls = 0;
     const fetcher = async () => {
       const answer = answers[calls++];
       if (answer instanceof Error) throw answer;
+      if (answer === 'body timeout') return { ok: true, status: 200, text: async () => { throw new Error('The operation timed out'); } };
       return new Response(answer === 200 ? 'text' : '', { status: answer });
     };
     const result = await fetchTeamAliasesContent({ fetcher, wait: async ms => { waits.push(ms); } }).catch(error => error);
     return { result: result instanceof Error ? result.message : result, calls, waits };
   };
   assert.deepEqual(await read([429, new Error('timeout'), 200]), { result: 'text', calls: 3, waits: [1000, 3000] });
+  assert.deepEqual(await read(['body timeout', 200]), { result: 'text', calls: 2, waits: [1000] });
   assert.deepEqual(await read([502, 503, 500]), { result: 'Could not read TEAM_ALIASES: HTTP 500', calls: 3, waits: [1000, 3000] });
   assert.deepEqual(await read([404]), { result: 'Could not read TEAM_ALIASES: HTTP 404', calls: 1, waits: [] });
 });

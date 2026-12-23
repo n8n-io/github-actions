@@ -79,18 +79,18 @@ const teamAliasesRetryDelaysMs = [1_000, 3_000];
  */
 export async function fetchTeamAliasesContent({ fetcher = fetch, wait = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
   for (let attempt = 0; ; attempt++) {
-    /** @type {Response | undefined} */
-    let response;
     /** @type {string} */
     let reason;
+    // A thrown error is a timeout or a network error, also while the body is read.
+    let retry = true;
     try {
-      response = await fetcher(teamAliasesUrl, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      const response = await fetcher(teamAliasesUrl, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
       if (response.ok) return await response.text();
       reason = `HTTP ${response.status}`;
+      retry = response.status === 429 || response.status >= 500;
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error);
     }
-    const retry = !response || response.status === 429 || response.status >= 500;
     if (!retry || attempt >= teamAliasesRetryDelaysMs.length) throw new Error(`Could not read TEAM_ALIASES: ${reason}`);
     await wait(teamAliasesRetryDelaysMs[attempt]);
   }
