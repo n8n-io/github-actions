@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createGitHubClient, runRequiredReviews } from './evaluate.mjs';
 import { collectApprovers, matchesAutoapproveIgnore, resolveRequiredTeams } from './policy.mjs';
-import { fetchTeamAliases, isTestFile, loadTeamAliases, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, teamAliasesUrl } from '../../scripts/owners.mjs';
+import { fetchTeamAliases, fetchTeamAliasesContent, isTestFile, loadTeamAliases, missingApprovals, ownerName, parseOwners, parseTeamAliases, resolveOwnership, teamAliasesUrl } from '../../scripts/owners.mjs';
 
 const teamAliasesFile = readFileSync(new URL('../../TEAM_ALIASES', import.meta.url), 'utf8');
 
@@ -349,9 +349,11 @@ test('all-owner resolution keeps rules for required non-test paths only, and cou
 
 test('the team aliases come from main, and their rules version changes with the module and the aliases', async () => {
   const requests = [];
-  const loaded = await fetchTeamAliases(async (url, init) => {
-    requests.push([url, init.redirect]);
-    return new Response(teamAliasesFile);
+  const loaded = await fetchTeamAliases({
+    fetcher: async (url, init) => {
+      requests.push([url, init.redirect]);
+      return new Response(teamAliasesFile);
+    },
   });
   assert.deepEqual(requests, [[teamAliasesUrl, 'error']]);
   assert.equal(teamAliasesUrl, 'https://raw.githubusercontent.com/n8n-io/github-actions/main/ownership-checks/TEAM_ALIASES');
@@ -359,8 +361,24 @@ test('the team aliases come from main, and their rules version changes with the 
   const module = readFileSync(new URL('../../scripts/owners.mjs', import.meta.url));
   assert.equal(loaded.rulesVersion, createHash('sha256').update(module).update(teamAliasesFile).digest('hex').slice(0, 16));
   assert.notEqual(loadTeamAliases('').rulesVersion, loaded.rulesVersion);
-  await assert.rejects(fetchTeamAliases(async () => new Response('', { status: 404 })), /TEAM_ALIASES: HTTP 404/);
-  await assert.rejects(fetchTeamAliases(async () => new Response('@n8n-io/web any @n8n-io/ui')), /Invalid team alias/);
+  await assert.rejects(fetchTeamAliases({ fetcher: async () => new Response('@n8n-io/web any @n8n-io/ui') }), /Invalid team alias/);
+});
+
+test('a read of the team aliases is tried again after a 429, a 5xx or a network error, but not after a 404', async () => {
+  const read = async (answers) => {
+    const waits = [];
+    let calls = 0;
+    const fetcher = async () => {
+      const answer = answers[calls++];
+      if (answer instanceof Error) throw answer;
+      return new Response(answer === 200 ? 'text' : '', { status: answer });
+    };
+    const result = await fetchTeamAliasesContent({ fetcher, wait: async ms => { waits.push(ms); } }).catch(error => error);
+    return { result: result instanceof Error ? result.message : result, calls, waits };
+  };
+  assert.deepEqual(await read([429, new Error('timeout'), 200]), { result: 'text', calls: 3, waits: [1000, 3000] });
+  assert.deepEqual(await read([502, 503, 500]), { result: 'Could not read TEAM_ALIASES: HTTP 500', calls: 3, waits: [1000, 3000] });
+  assert.deepEqual(await read([404]), { result: 'Could not read TEAM_ALIASES: HTTP 404', calls: 1, waits: [] });
 });
 
 test('a failed read of the team aliases writes an error status', async () => {

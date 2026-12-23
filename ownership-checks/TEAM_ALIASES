@@ -9,10 +9,10 @@
 # priority over a GitHub team with the same handle. Targets must be GitHub
 # teams in the same organization, not other aliases.
 #
-# The actions and DevHub read this file from main each time they run, so a
-# change applies when it merges, with no release. GitHub can serve the old file
-# for up to 5 minutes. An invalid file makes every OWNERS check fail; CI parses
-# it before a merge.
+# The actions read this file from main each time they run, so a change applies
+# when it merges, with no release. GitHub can serve the old file for up to
+# 5 minutes. DevHub keeps the file for 5 minutes. An invalid file makes every
+# OWNERS check fail; CI parses it before a merge.
 
 @n8n-io/ai                    or  @n8n-io/ai-agents @n8n-io/ai-assistant @n8n-io/ai-trust
 @n8n-io/developer-experience  or  @n8n-io/qa-dx

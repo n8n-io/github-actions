@@ -9,8 +9,20 @@ export function loadTeamAliases(content: string): {
     aliases: TeamAliases;
     rulesVersion: string;
 };
-/** @param {typeof fetch} [fetcher] */
-export function fetchTeamAliases(fetcher?: typeof fetch): Promise<{
+/**
+ * The text of `TEAM_ALIASES` on main. Reads again after a 429, a 5xx, a timeout or a network error.
+ * @param {{ fetcher?: typeof fetch, wait?: (ms: number) => Promise<void> }} [options]
+ * @returns {Promise<string>}
+ */
+export function fetchTeamAliasesContent({ fetcher, wait }?: {
+    fetcher?: typeof fetch;
+    wait?: (ms: number) => Promise<void>;
+}): Promise<string>;
+/** @param {{ fetcher?: typeof fetch, wait?: (ms: number) => Promise<void> }} [options] */
+export function fetchTeamAliases(options?: {
+    fetcher?: typeof fetch;
+    wait?: (ms: number) => Promise<void>;
+}): Promise<{
     aliases: TeamAliases;
     rulesVersion: string;
 }>;

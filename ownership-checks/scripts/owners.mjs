@@ -69,11 +69,36 @@ export function loadTeamAliases(content) {
   return { aliases: parseTeamAliases(content), rulesVersion };
 }
 
-/** @param {typeof fetch} [fetcher] */
-export async function fetchTeamAliases(fetcher = fetch) {
-  const response = await fetcher(teamAliasesUrl, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`Could not read TEAM_ALIASES: HTTP ${response.status}`);
-  return loadTeamAliases(await response.text());
+// Waits before the second and the third read. A 429 or a 5xx from a shared runner IP is often brief.
+const teamAliasesRetryDelaysMs = [1_000, 3_000];
+
+/**
+ * The text of `TEAM_ALIASES` on main. Reads again after a 429, a 5xx, a timeout or a network error.
+ * @param {{ fetcher?: typeof fetch, wait?: (ms: number) => Promise<void> }} [options]
+ * @returns {Promise<string>}
+ */
+export async function fetchTeamAliasesContent({ fetcher = fetch, wait = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    /** @type {Response | undefined} */
+    let response;
+    /** @type {string} */
+    let reason;
+    try {
+      response = await fetcher(teamAliasesUrl, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      if (response.ok) return await response.text();
+      reason = `HTTP ${response.status}`;
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
+    }
+    const retry = !response || response.status === 429 || response.status >= 500;
+    if (!retry || attempt >= teamAliasesRetryDelaysMs.length) throw new Error(`Could not read TEAM_ALIASES: ${reason}`);
+    await wait(teamAliasesRetryDelaysMs[attempt]);
+  }
+}
+
+/** @param {{ fetcher?: typeof fetch, wait?: (ms: number) => Promise<void> }} [options] */
+export async function fetchTeamAliases(options) {
+  return loadTeamAliases(await fetchTeamAliasesContent(options));
 }
 
 /** @param {string} path */

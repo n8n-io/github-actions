@@ -301,11 +301,14 @@ Reviewer assignment requests every listed team for both modes. An alias has
 priority over a GitHub team with the same handle. Targets must be teams in the
 same organization as the alias, not other aliases.
 
-The actions and DevHub read `TEAM_ALIASES` from the `main` branch each time they
-run, so a change applies when it merges, with no release and no pin update.
-GitHub can serve the old file for up to 5 minutes. When the file cannot be read
-or is not valid, the required reviews status is `error` and reviewer assignment
-fails. CI parses the file before a merge.
+The actions read `TEAM_ALIASES` from the `main` branch each time they run, so a
+change applies when it merges, with no release and no pin update. GitHub can
+serve the old file for up to 5 minutes. A read is tried 3 times. When the file
+cannot be read or is not valid, the required reviews status is `error` and
+reviewer assignment fails. CI parses the file before a merge.
+
+DevHub reads the same file and keeps it for 5 minutes. When a read fails, DevHub
+uses the last aliases that it read.
 
 ## Inputs
 
