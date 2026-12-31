@@ -1,4 +1,4 @@
-export { isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from '../../scripts/owners.mjs';
+export { fetchTeamAliases, isUserHandle, missingApprovals, ownerName, resolveRequiredTeams } from '../../scripts/owners.mjs';
 
 // An approval with `!required` in its body covers only files with a `required` or `involved` owner.
 const requiredOnlyMarker = /(?<![\w-])!required(?![\w-])/i;

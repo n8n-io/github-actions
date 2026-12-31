@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import assignReviewers, { runAssignReviewers } from '../../scripts/assign-reviewers.mjs';
-import { parseTeamAliases, resolveOwnerHandles, resolveRequiredTeams } from '../../scripts/owners.mjs';
+import { loadTeamAliases, parseTeamAliases, resolveOwnerHandles, resolveRequiredTeams } from '../../scripts/owners.mjs';
 
 const allLabel = 'Auto-assign reviewers';
 const requiredLabel = 'Auto-assign required reviewers';
@@ -49,9 +49,13 @@ function fixture() {
       return state.files;
     },
   };
-  const options = { github, repository: { owner: 'acme', repo: 'project' }, pullRequestNumber: 42, info: () => {} };
+  const aliases = { content: '' };
+  const options = {
+    github, repository: { owner: 'acme', repo: 'project' }, pullRequestNumber: 42, info: () => {},
+    fetchAliases: async () => loadTeamAliases(aliases.content),
+  };
   const writes = () => calls.filter(({ name }) => ['requestReviewers', 'addLabels', 'removeLabel'].includes(name));
-  return { options, pr, calls, writes, state, owners };
+  return { options, pr, calls, writes, state, owners, aliases };
 }
 
 test('all owners include optional owners and owners of test files without trigger labels', async () => {
@@ -299,8 +303,9 @@ for (const invalid of [
   });
 }
 
-test('the action entry point maps its inputs and outputs', async () => {
+test('the action entry point maps its inputs and outputs', async (t) => {
   const { options } = fixture();
+  t.mock.method(globalThis, 'fetch', async () => new Response(''));
   const outputs = [];
   await assignReviewers({
     github: options.github, context: { repo: options.repository },
@@ -315,6 +320,13 @@ test('aliases request every team they name', () => {
   const changes = [{ filename: 'src/page.ts' }, { filename: 'docs/guide.md' }];
   assert.deepEqual(resolveOwnerHandles(changes, rules, false, aliases), ['@acme/qa', '@acme/ops', '@acme/design', '@acme/ui']);
   assert.deepEqual(resolveOwnerHandles(changes, rules, true, aliases), ['@acme/qa', '@acme/ops']);
+});
+
+test('the team aliases are read for each assignment', async () => {
+  const { options, owners, aliases } = fixture();
+  owners.content = Buffer.from('* @acme/web required').toString('base64');
+  aliases.content = '@acme/web or @acme/ui @acme/design';
+  assert.deepEqual((await runAssignReviewers(options)).teams, ['design', 'ui']);
 });
 
 test('user owners are requested as individual reviewers, except the PR author', async () => {

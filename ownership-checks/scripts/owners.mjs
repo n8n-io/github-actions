@@ -54,12 +54,52 @@ export function parseTeamAliases(content) {
   return aliases;
 }
 
-const teamAliasesContent = readFileSync(new URL('../TEAM_ALIASES', import.meta.url), 'utf8');
-const teamAliases = parseTeamAliases(teamAliasesContent);
+const moduleSource = readFileSync(new URL(import.meta.url));
 
-// Changes with this module or TEAM_ALIASES; use it in keys of cached OWNERS results.
-export const rulesVersion = createHash('sha256')
-  .update(readFileSync(new URL(import.meta.url))).update(teamAliasesContent).digest('hex').slice(0, 16);
+// Read at run time, so an alias change applies when it merges, with no release.
+export const teamAliasesUrl = 'https://raw.githubusercontent.com/n8n-io/github-actions/main/ownership-checks/TEAM_ALIASES';
+
+/**
+ * `rulesVersion` changes with this module or the aliases; use it in keys of cached OWNERS results.
+ * @param {string} content
+ * @returns {{ aliases: TeamAliases, rulesVersion: string }}
+ */
+export function loadTeamAliases(content) {
+  const rulesVersion = createHash('sha256').update(moduleSource).update(content).digest('hex').slice(0, 16);
+  return { aliases: parseTeamAliases(content), rulesVersion };
+}
+
+// Waits before the second and the third read. A 429 or a 5xx from a shared runner IP is often brief.
+const teamAliasesRetryDelaysMs = [1_000, 3_000];
+
+/**
+ * The text of `TEAM_ALIASES` on main. Reads again after a 429, a 5xx, a timeout or a network error.
+ * @param {{ fetcher?: typeof fetch, wait?: (ms: number) => Promise<void> }} [options]
+ * @returns {Promise<string>}
+ */
+export async function fetchTeamAliasesContent({ fetcher = fetch, wait = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    /** @type {string} */
+    let reason;
+    // A thrown error is a timeout or a network error, also while the body is read.
+    let retry = true;
+    try {
+      const response = await fetcher(teamAliasesUrl, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      if (response.ok) return await response.text();
+      reason = `HTTP ${response.status}`;
+      retry = response.status === 429 || response.status >= 500;
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
+    }
+    if (!retry || attempt >= teamAliasesRetryDelaysMs.length) throw new Error(`Could not read TEAM_ALIASES: ${reason}`);
+    await wait(teamAliasesRetryDelaysMs[attempt]);
+  }
+}
+
+/** @param {{ fetcher?: typeof fetch, wait?: (ms: number) => Promise<void> }} [options] */
+export async function fetchTeamAliases(options) {
+  return loadTeamAliases(await fetchTeamAliasesContent(options));
+}
 
 /** @param {string} path */
 export const isTestFile = path => testFile.test(path);
@@ -77,8 +117,8 @@ export function missingApprovals(rule, approvals, authorIsMember) {
   return Math.max(0, rule.approvals - approvals, rule.involved - (authorIsMember ? 1 : 0) - approvals);
 }
 
-/** @param {string} content @param {TeamAliases} [aliases] @returns {OwnersEntry[]} */
-export function parseOwners(content, aliases = teamAliases) {
+/** @param {string} content @param {TeamAliases} [aliases] From `fetchTeamAliases`. Without them, an alias is read as a team. @returns {OwnersEntry[]} */
+export function parseOwners(content, aliases = new Map()) {
   return lines(content).map(({ fields: [pattern, owner = '', option, ...extra], number }) => {
     const review = /^(required|involved)(?:\((\d+)\))?$/.exec(option ?? '');
     const count = Number(review?.[2] ?? 1);
